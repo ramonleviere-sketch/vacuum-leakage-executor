@@ -17,19 +17,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Validate request envelope
+      - name: Validate request envelope and fixed computation
         shell: bash
         env:
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
           SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
           REQUEST_BLOB_SHA: ${{ github.event.client_payload.request_blob_sha }}
           REQUEST_COMMIT_SHA: ${{ github.event.client_payload.request_commit_sha }}
+          TASK_TYPE: ${{ github.event.client_payload.task_type }}
+          TASK_N: ${{ github.event.client_payload.task_n }}
         run: |
           set -euo pipefail
           [[ "$SOURCE_REPO" == "HenriBori/vacuum_leakage" ]]
           [[ "$REQUEST_ID" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,79}$ ]]
           [[ "$REQUEST_BLOB_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$REQUEST_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$TASK_TYPE" == "sum_squares_v1" ]]
+          [[ "$TASK_N" == "1000000" ]]
 
       - name: Check out executor repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -37,17 +41,30 @@ jobs:
           ref: main
           fetch-depth: 1
 
-      - name: Publish isolated response branch
+      - name: Execute fixed Python computation and publish isolated response
         shell: bash
         env:
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
           SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
           REQUEST_BLOB_SHA: ${{ github.event.client_payload.request_blob_sha }}
           REQUEST_COMMIT_SHA: ${{ github.event.client_payload.request_commit_sha }}
+          TASK_TYPE: ${{ github.event.client_payload.task_type }}
+          TASK_N: ${{ github.event.client_payload.task_n }}
           EXECUTOR_SHA: ${{ github.sha }}
           EXECUTOR_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          [[ "$TASK_TYPE" == "sum_squares_v1" && "$TASK_N" == "1000000" ]]
+          read -r computed_sum formula_sum < <(python3 - <<'PY'
+          n = 1_000_000
+          computed = sum(k * k for k in range(1, n + 1))
+          formula = n * (n + 1) * (2 * n + 1) // 6
+          print(computed, formula)
+          PY
+          )
+          [[ "$computed_sum" == "$formula_sum" ]]
+          [[ "$computed_sum" == "333333833333500000" ]]
+
           branch="results/$REQUEST_ID"
           target="evidence/roundtrips/$REQUEST_ID"
           if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null 2>&1; then
@@ -56,7 +73,12 @@ jobs:
           fi
           mkdir -p "$target"
           {
-            echo "test_type=synthetic_repository_dispatch_roundtrip"
+            echo "test_type=controlled_python_computation"
+            echo "task_type=$TASK_TYPE"
+            echo "task_n=$TASK_N"
+            echo "computed_sum=$computed_sum"
+            echo "formula_sum=$formula_sum"
+            echo "computation=PASS"
             echo "request_id=$REQUEST_ID"
             echo "source_repo=$SOURCE_REPO"
             echo "request_blob_sha=$REQUEST_BLOB_SHA"
@@ -70,5 +92,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$target/response.txt" "$target/SHA256SUMS"
-          git commit -m "Record isolated response for $REQUEST_ID"
+          git commit -m "Record controlled computation for $REQUEST_ID"
           git push origin "HEAD:refs/heads/$branch"
