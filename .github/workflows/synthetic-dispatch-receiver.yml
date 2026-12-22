@@ -15,9 +15,9 @@ jobs:
   receive-synthetic-request:
     if: github.event.sender.login == 'ramonleviere-sketch' && github.event.client_payload.source_repo == 'HenriBori/vacuum_leakage'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Validate request envelope and fixed computation
+      - name: Validate request envelope and fixed scientific computation
         shell: bash
         env:
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
@@ -32,8 +32,8 @@ jobs:
           [[ "$REQUEST_ID" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,79}$ ]]
           [[ "$REQUEST_BLOB_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$REQUEST_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$TASK_TYPE" == "sum_squares_v1" ]]
-          [[ "$TASK_N" == "1000000" ]]
+          [[ "$TASK_TYPE" == "k0_period4_orbit_v1" ]]
+          [[ "$TASK_N" == "0" ]]
 
       - name: Check out executor repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -41,7 +41,7 @@ jobs:
           ref: main
           fetch-depth: 1
 
-      - name: Execute fixed Python computation and publish isolated response
+      - name: Independently solve the K=0 period-four orbit and monodromy
         shell: bash
         env:
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
@@ -54,16 +54,81 @@ jobs:
           EXECUTOR_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          [[ "$TASK_TYPE" == "sum_squares_v1" && "$TASK_N" == "1000000" ]]
-          read -r computed_sum formula_sum < <(python3 - <<'PY'
-          n = 1_000_000
-          computed = sum(k * k for k in range(1, n + 1))
-          formula = n * (n + 1) * (2 * n + 1) // 6
-          print(computed, formula)
+          [[ "$TASK_TYPE" == "k0_period4_orbit_v1" && "$TASK_N" == "0" ]]
+          python3 -m venv /tmp/orbit-venv
+          /tmp/orbit-venv/bin/pip install --disable-pip-version-check numpy==2.2.6 scipy==1.15.3
+          /tmp/orbit-venv/bin/python - <<'PY' > /tmp/orbit-result.txt
+          import math
+          import numpy as np
+          import scipy
+          from scipy.integrate import solve_ivp
+          from scipy.optimize import root
+
+          T = 2 * math.pi / 5
+          def field(t, z):
+              x, y = z
+              r2 = x*x + y*y
+              g = 1.2 + 6.0*math.cos(5.0*t)
+              return np.array([0.5*y*(1+2*r2-2*g), -0.5*x*(1+2*r2+2*g)])
+          def jac(t, z):
+              x, y = z
+              r2 = x*x + y*y
+              g = 1.2 + 6.0*math.cos(5.0*t)
+              return np.array([[2*x*y, 0.5*(1+2*r2-2*g)+2*y*y],
+                               [-0.5*(1+2*r2+2*g)-2*x*x, -2*x*y]])
+          def flow(z0, variational=False):
+              if variational:
+                  y0 = np.r_[z0, np.eye(2).ravel()]
+                  def rhs(t, y):
+                      z = y[:2]
+                      M = y[2:].reshape(2,2)
+                      return np.r_[field(t,z), (jac(t,z) @ M).ravel()]
+              else:
+                  y0 = z0
+                  rhs = field
+              sol = solve_ivp(rhs, (0,4*T), y0, method="DOP853",
+                              rtol=2e-13, atol=2e-15, max_step=T/500)
+              if not sol.success:
+                  raise RuntimeError(sol.message)
+              return sol.y[:,-1]
+          shoot = root(lambda z: flow(z)-z, np.array([0.0689,0.0]),
+                       method="hybr", options={"xtol":1e-11})
+          if not shoot.success:
+              raise RuntimeError("period-four shooting did not converge: "+shoot.message)
+          z0 = np.asarray(shoot.x, dtype=float)
+          final = flow(z0, variational=True)
+          residual = float(np.linalg.norm(final[:2]-z0))
+          M = final[2:].reshape(2,2)
+          det = float(np.linalg.det(M))
+          trace = float(np.trace(M))
+          alpha = complex(z0[0],z0[1])
+          eig = np.linalg.eigvals(M)
+          ref_alpha = 0.06888633189375004
+          ref_trace = -1.91726908751331
+          ref_det = 1.0
+          alpha_error = abs(alpha-ref_alpha)
+          trace_error = abs(trace-ref_trace)
+          det_error = abs(det-ref_det)
+          passed = (residual < 1e-10 and alpha_error < 1e-8
+                    and trace_error < 1e-7 and det_error < 1e-8
+                    and -2.0 < trace < 2.0)
+          print(f"task_type=k0_period4_orbit_v1")
+          print(f"alpha0_real={alpha.real:.16g}")
+          print(f"alpha0_imag={alpha.imag:.16g}")
+          print(f"p4_residual={residual:.6e}")
+          print(f"monodromy_det={det:.16g}")
+          print(f"monodromy_trace={trace:.16g}")
+          print("multipliers="+",".join(f"{v.real:.15g}{v.imag:+.15g}j" for v in eig))
+          print(f"alpha_reference_abs_error={alpha_error:.6e}")
+          print(f"trace_reference_abs_error={trace_error:.6e}")
+          print(f"det_reference_abs_error={det_error:.6e}")
+          print(f"numpy_version={np.__version__}")
+          print(f"scipy_version={scipy.__version__}")
+          print(f"scientific_controls={'PASS' if passed else 'FAIL'}")
+          if not passed:
+              raise SystemExit(2)
           PY
-          )
-          [[ "$computed_sum" == "$formula_sum" ]]
-          [[ "$computed_sum" == "333333833333500000" ]]
+          cat /tmp/orbit-result.txt
 
           branch="results/$REQUEST_ID"
           target="evidence/roundtrips/$REQUEST_ID"
@@ -71,13 +136,9 @@ jobs:
             echo "::error::A response branch already exists for request $REQUEST_ID."
             exit 1
           fi
-          mkdir -p "$target"
           {
-            echo "test_type=controlled_python_computation"
-            echo "task_type=$TASK_TYPE"
-            echo "task_n=$TASK_N"
-            echo "computed_sum=$computed_sum"
-            echo "formula_sum=$formula_sum"
+            echo "test_type=independent_classical_orbit_computation"
+            cat /tmp/orbit-result.txt
             echo "computation=PASS"
             echo "request_id=$REQUEST_ID"
             echo "source_repo=$SOURCE_REPO"
@@ -87,10 +148,12 @@ jobs:
             echo "executor_sha=$EXECUTOR_SHA"
             echo "executor_run_id=$EXECUTOR_RUN_ID"
             echo "result=PASS"
-          } > "$target/response.txt"
+          } > /tmp/response.txt
+          mkdir -p "$target"
+          cp /tmp/response.txt "$target/response.txt"
           (cd "$target" && sha256sum response.txt > SHA256SUMS)
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$target/response.txt" "$target/SHA256SUMS"
-          git commit -m "Record controlled computation for $REQUEST_ID"
+          git commit -m "Record K0 period-four orbit computation for $REQUEST_ID"
           git push origin "HEAD:refs/heads/$branch"
