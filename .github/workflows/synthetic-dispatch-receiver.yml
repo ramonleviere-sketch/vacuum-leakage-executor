@@ -1,0 +1,58 @@
+name: Synthetic Dispatch Receiver
+
+on:
+  repository_dispatch:
+    types: [synthetic_roundtrip]
+
+permissions:
+  contents: read
+
+jobs:
+  receive-synthetic-request:
+    if: github.event.client_payload.source_repo == 'HenriBori/vacuum_leakage'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate synthetic request
+        shell: bash
+        env:
+          REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
+          SOURCE_SHA: ${{ github.event.client_payload.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_REPO" == "HenriBori/vacuum_leakage" ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$REQUEST_ID" =~ ^[A-Za-z0-9._-]{1,80}$ ]]
+
+      - name: Create synthetic response evidence
+        shell: bash
+        env:
+          REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
+          SOURCE_SHA: ${{ github.event.client_payload.source_sha }}
+          EXECUTOR_SHA: ${{ github.sha }}
+          EXECUTOR_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          {
+            echo "test_type=synthetic_repository_dispatch_roundtrip"
+            echo "request_id=$REQUEST_ID"
+            echo "source_repo=$SOURCE_REPO"
+            echo "source_sha=$SOURCE_SHA"
+            echo "executor_repo=$GITHUB_REPOSITORY"
+            echo "executor_sha=$EXECUTOR_SHA"
+            echo "executor_run_id=$EXECUTOR_RUN_ID"
+            echo "result=PASS"
+          } > evidence/response.txt
+          sha256sum evidence/response.txt > evidence/SHA256SUMS
+          test "$(grep -c '^result=PASS$' evidence/response.txt)" -eq 1
+
+      - name: Upload synthetic response
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-dispatch-response-${{ github.event.client_payload.request_id }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 3
