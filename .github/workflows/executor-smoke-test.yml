@@ -1,0 +1,38 @@
+name: Executor Smoke Test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/executor-smoke-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Create synthetic evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          {
+            echo "test_type=synthetic_smoke_test"
+            echo "repository=${GITHUB_REPOSITORY}"
+            echo "commit=${GITHUB_SHA}"
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "result=PASS"
+          } > evidence/result.txt
+          sha256sum evidence/result.txt | tee evidence/SHA256SUMS
+          test "$(grep -c '^result=PASS$' evidence/result.txt)" -eq 1
+      - name: Upload synthetic evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: executor-smoke-test-evidence
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 3
