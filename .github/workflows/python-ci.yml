@@ -1,0 +1,47 @@
+name: Python CI
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "**/*.py"
+      - "requirements*.txt"
+      - "pyproject.toml"
+      - ".github/workflows/python-ci.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "**/*.py"
+      - "requirements*.txt"
+      - "pyproject.toml"
+      - ".github/workflows/python-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: CPython 3.13.18
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out executor
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.18"
+
+      - name: Verify runtime
+        run: |
+          python --version
+          python -c "import sys; assert sys.version_info[:3] == (3, 13, 18); print('Python runtime OK')"
+
+      - name: Run executor smoke test
+        run: python tests/python_smoke_test.py
