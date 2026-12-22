@@ -1,0 +1,47 @@
+name: Julia CI
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "**/*.jl"
+      - "Project.toml"
+      - "Manifest.toml"
+      - ".github/workflows/julia-ci.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "**/*.jl"
+      - "Project.toml"
+      - "Manifest.toml"
+      - ".github/workflows/julia-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: julia-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  julia:
+    name: Julia 1.11.7
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out executor
+        uses: actions/checkout@v4
+
+      - name: Set up Julia
+        uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.11.7"
+
+      - name: Verify runtime
+        run: |
+          julia --version
+          julia -e 'using InteractiveUtils; @assert VERSION == v"1.11.7"; println("Julia runtime OK")'
+
+      - name: Run executor smoke test
+        run: julia --startup-file=no julia/smoke_test.jl
