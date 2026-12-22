@@ -1,0 +1,14 @@
+test_type=controlled_python_computation
+task_type=sum_squares_v1
+task_n=1000000
+computed_sum=333333833333500000
+formula_sum=333333833333500000
+computation=PASS
+request_id=controlled-python-sumsq-20261222-01
+source_repo=HenriBori/vacuum_leakage
+request_blob_sha=85f19138532fd4204c9e8be7c0452efd6c0c16b4
+request_commit_sha=4aa6fd459319c3401ac7ff6f0a95a592d3c9201c
+executor_repo=ramonleviere-sketch/vacuum-leakage-executor
+executor_sha=04b99ef322b5dbe15644f7b5ee2726112c6a3128
+executor_run_id=51195894157
+result=PASS
