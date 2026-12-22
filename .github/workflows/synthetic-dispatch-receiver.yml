@@ -13,48 +13,54 @@ concurrency:
 
 jobs:
   receive-synthetic-request:
-    if: contains(fromJSON('["HenriBori/vacuum_leakage","henribori72-ctrl/vacuum_leakage"]'), github.event.client_payload.source_repo)
+    if: github.event.sender.login == 'ramonleviere-sketch' && github.event.client_payload.source_repo == 'HenriBori/vacuum_leakage'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Validate synthetic request
+      - name: Validate request envelope
         shell: bash
         env:
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
           SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
-          SOURCE_SHA: ${{ github.event.client_payload.source_sha }}
+          REQUEST_BLOB_SHA: ${{ github.event.client_payload.request_blob_sha }}
+          REQUEST_COMMIT_SHA: ${{ github.event.client_payload.request_commit_sha }}
         run: |
           set -euo pipefail
-          [[ "$SOURCE_REPO" == "HenriBori/vacuum_leakage" || "$SOURCE_REPO" == "henribori72-ctrl/vacuum_leakage" ]]
-          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$REQUEST_ID" =~ ^[A-Za-z0-9._-]{1,80}$ ]]
+          [[ "$SOURCE_REPO" == "HenriBori/vacuum_leakage" ]]
+          [[ "$REQUEST_ID" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,79}$ ]]
+          [[ "$REQUEST_BLOB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$REQUEST_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
 
       - name: Check out executor repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: main
+          fetch-depth: 1
 
-      - name: Create and commit response evidence
+      - name: Publish isolated response branch
         shell: bash
         env:
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
           SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
-          SOURCE_SHA: ${{ github.event.client_payload.source_sha }}
+          REQUEST_BLOB_SHA: ${{ github.event.client_payload.request_blob_sha }}
+          REQUEST_COMMIT_SHA: ${{ github.event.client_payload.request_commit_sha }}
           EXECUTOR_SHA: ${{ github.sha }}
           EXECUTOR_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          branch="results/$REQUEST_ID"
           target="evidence/roundtrips/$REQUEST_ID"
-          mkdir -p "$target"
-          if [[ -e "$target/response.txt" ]]; then
-            echo "::error::A response already exists for request $REQUEST_ID."
+          if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null 2>&1; then
+            echo "::error::A response branch already exists for request $REQUEST_ID."
             exit 1
           fi
+          mkdir -p "$target"
           {
             echo "test_type=synthetic_repository_dispatch_roundtrip"
             echo "request_id=$REQUEST_ID"
             echo "source_repo=$SOURCE_REPO"
-            echo "source_sha=$SOURCE_SHA"
+            echo "request_blob_sha=$REQUEST_BLOB_SHA"
+            echo "request_commit_sha=$REQUEST_COMMIT_SHA"
             echo "executor_repo=$GITHUB_REPOSITORY"
             echo "executor_sha=$EXECUTOR_SHA"
             echo "executor_run_id=$EXECUTOR_RUN_ID"
@@ -64,5 +70,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$target/response.txt" "$target/SHA256SUMS"
-          git commit -m "Record synthetic round-trip response $REQUEST_ID"
-          git push origin HEAD:main
+          git commit -m "Record isolated response for $REQUEST_ID"
+          git push origin "HEAD:refs/heads/$branch"
