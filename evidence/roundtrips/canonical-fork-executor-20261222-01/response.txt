@@ -1,0 +1,8 @@
+test_type=synthetic_repository_dispatch_roundtrip
+request_id=canonical-fork-executor-20261222-01
+source_repo=HenriBori/vacuum_leakage
+source_sha=e317fbcdd55847c05d8995d3b9c83b358ce0fc7d
+executor_repo=ramonleviere-sketch/vacuum-leakage-executor
+executor_sha=b9a412cace8b06f0059679e87eb9e04850e1119b
+executor_run_id=51177976456
+result=PASS
