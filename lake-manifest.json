@@ -111,6 +111,6 @@
       "configFile": "lakefile.toml"
     }
   ],
-  "name": "vacuum-leakage-executor",
+  "name": "vacuum_leakage_executor",
   "lakeDir": ".lake"
 }
