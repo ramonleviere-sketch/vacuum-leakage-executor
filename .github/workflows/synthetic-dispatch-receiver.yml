@@ -5,7 +5,11 @@ on:
     types: [synthetic_roundtrip]
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: synthetic-roundtrip-${{ github.event.client_payload.request_id }}
+  cancel-in-progress: false
 
 jobs:
   receive-synthetic-request:
@@ -25,7 +29,12 @@ jobs:
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$REQUEST_ID" =~ ^[A-Za-z0-9._-]{1,80}$ ]]
 
-      - name: Create synthetic response evidence
+      - name: Check out executor repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+
+      - name: Create and commit response evidence
         shell: bash
         env:
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
@@ -35,7 +44,12 @@ jobs:
           EXECUTOR_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          mkdir -p evidence
+          target="evidence/roundtrips/$REQUEST_ID"
+          mkdir -p "$target"
+          if [[ -e "$target/response.txt" ]]; then
+            echo "::error::A response already exists for request $REQUEST_ID."
+            exit 1
+          fi
           {
             echo "test_type=synthetic_repository_dispatch_roundtrip"
             echo "request_id=$REQUEST_ID"
@@ -45,14 +59,10 @@ jobs:
             echo "executor_sha=$EXECUTOR_SHA"
             echo "executor_run_id=$EXECUTOR_RUN_ID"
             echo "result=PASS"
-          } > evidence/response.txt
-          sha256sum evidence/response.txt > evidence/SHA256SUMS
-          test "$(grep -c '^result=PASS$' evidence/response.txt)" -eq 1
-
-      - name: Upload synthetic response
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: synthetic-dispatch-response-${{ github.event.client_payload.request_id }}
-          path: evidence/
-          if-no-files-found: error
-          retention-days: 3
+          } > "$target/response.txt"
+          (cd "$target" && sha256sum response.txt > SHA256SUMS)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$target/response.txt" "$target/SHA256SUMS"
+          git commit -m "Record synthetic round-trip response $REQUEST_ID"
+          git push origin HEAD:main
