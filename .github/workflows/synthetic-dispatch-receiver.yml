@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   receive-synthetic-request:
-    if: github.event.client_payload.source_repo == 'HenriBori/vacuum_leakage'
+    if: contains(fromJSON('["HenriBori/vacuum_leakage","henribori72-ctrl/vacuum_leakage"]'), github.event.client_payload.source_repo)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -21,7 +21,7 @@ jobs:
           SOURCE_SHA: ${{ github.event.client_payload.source_sha }}
         run: |
           set -euo pipefail
-          [[ "$SOURCE_REPO" == "HenriBori/vacuum_leakage" ]]
+          [[ "$SOURCE_REPO" == "HenriBori/vacuum_leakage" || "$SOURCE_REPO" == "henribori72-ctrl/vacuum_leakage" ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$REQUEST_ID" =~ ^[A-Za-z0-9._-]{1,80}$ ]]
 
