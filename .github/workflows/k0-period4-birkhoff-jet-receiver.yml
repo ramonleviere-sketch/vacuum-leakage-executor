@@ -1,0 +1,231 @@
+name: K0 period-4 Birkhoff jet scientific receiver
+run-name: K0 Birkhoff jet ${{ github.event.client_payload.request_id }}
+
+on:
+  repository_dispatch:
+    types: [k0_period4_birkhoff_jet]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k0-period4-birkhoff-jet-${{ github.event.client_payload.request_id }}
+  cancel-in-progress: false
+
+jobs:
+  execute:
+    if: >-
+      github.event.sender.login == 'Enzo-2025' &&
+      github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
+      github.event.client_payload.task_type == 'k0_period4_birkhoff_jet_v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      REQUEST_ID: ${{ github.event.client_payload.request_id }}
+      SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
+      SOURCE_SHA: ${{ github.event.client_payload.source_commit_sha }}
+      TASK_TYPE: ${{ github.event.client_payload.task_type }}
+      REQUEST_DIGEST: ${{ github.event.client_payload.request_digest }}
+      FORK_CONTENTS_TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
+    steps:
+      - name: Validate immutable scientific task envelope
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_ID" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,79}$ ]]
+          [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
+          [[ "$SOURCE_SHA" == "5e511c5936d3a9eacc7b8eebcd25cf08d35a9e39" ]]
+          [[ "$TASK_TYPE" == "k0_period4_birkhoff_jet_v1" ]]
+          [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          : "${FORK_CONTENTS_TOKEN:?Missing FORK_CONTENTS_TOKEN}"
+
+      - name: Persist create-only executor claim
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
+        run: |
+          set -euo pipefail
+          path="communication-tests/scientific-claims/$REQUEST_ID.json"
+          api="https://api.github.com/repos/Enzo-2025/vacuum_leakage/contents/$path"
+          existing="$(curl --silent --show-error --output "$RUNNER_TEMP/claim.json" --write-out '%{http_code}' \
+            -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" "$api?ref=main")"
+          if [[ "$existing" == "200" ]]; then
+            echo "::error::Request ID already has a durable claim; refusing duplicate scientific execution."
+            exit 1
+          fi
+          [[ "$existing" == "404" ]] || { cat "$RUNNER_TEMP/claim.json"; exit 1; }
+          claim="$(jq -n --arg id "$REQUEST_ID" --arg digest "$REQUEST_DIGEST" \
+            --arg source "$SOURCE_REPO" --arg sha "$SOURCE_SHA" \
+            --arg executor "$GITHUB_REPOSITORY" --arg run "$GITHUB_RUN_ID" \
+            --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{schema_version:1,status:"CLAIMED",request_id:$id,request_digest:$digest,source_repo:$source,source_commit_sha:$sha,executor_repo:$executor,executor_run_id:$run,created_at:$created}')"
+          encoded="$(printf '%s' "$claim" | base64 --wrap=0)"
+          body="$(jq -n --arg content "$encoded" --arg message "Claim scientific Birkhoff job $REQUEST_ID" '{message:$message,content:$content}')"
+          curl --fail-with-body --silent --show-error --request PUT "$api" \
+            -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" --data "$body" >/dev/null
+          echo "Create-only claim persisted before scientific computation."
+
+      - name: Checkout exact private source revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Enzo-2025/vacuum_leakage
+          ref: ${{ github.event.client_payload.source_commit_sha }}
+          token: ${{ secrets.FORK_CONTENTS_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install pinned uv and CPython
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: "0.13.14"
+          enable-cache: true
+          cache-dependency-glob: |
+            source/pyproject.toml
+            source/uv.lock
+
+      - name: Execute locked scientific calculation and focused tests
+        id: scientific
+        shell: bash
+        run: |
+          set -uo pipefail
+          report="$RUNNER_TEMP/k0-period4-birkhoff-jet"
+          mkdir -p "$report"
+          setup_rc=0
+          script_rc=125
+          test_rc=125
+
+          uv python install 3.13.18 > "$report/environment.log" 2>&1 || setup_rc=$?
+          if [[ "$setup_rc" -eq 0 ]]; then
+            [[ "$(git -C source rev-parse HEAD)" == "$SOURCE_SHA" ]] || setup_rc=90
+            [[ -f source/research/audits/scripts/k0_period4_birkhoff_jet.py ]] || setup_rc=91
+            [[ -f source/research/audits/reports/LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json ]] || setup_rc=92
+            [[ -f source/validation/python/tests/test_k0_period4_birkhoff_jet.py ]] || setup_rc=93
+          fi
+          if [[ "$setup_rc" -eq 0 ]]; then
+            (cd source && uv lock --check && uv sync --locked) >> "$report/environment.log" 2>&1 || setup_rc=$?
+          fi
+          if [[ "$setup_rc" -eq 0 ]]; then
+            set +e
+            uv run --directory source python research/audits/scripts/k0_period4_birkhoff_jet.py \
+              --orbit-reference research/audits/reports/LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json \
+              --output-dir "$report" > "$report/run.log" 2>&1
+            script_rc=$?
+            uv run --directory source python -m pytest -q \
+              validation/python/tests/test_k0_period4_birkhoff_jet.py > "$report/pytest.log" 2>&1
+            test_rc=$?
+            set -e
+          else
+            printf 'Environment/source setup failed with exit code %s.\n' "$setup_rc" > "$report/run.log"
+            printf 'Focused tests not run.\n' > "$report/pytest.log"
+          fi
+
+          status="EXECUTION_ERROR"
+          if [[ "$setup_rc" -eq 0 ]]; then
+            if [[ -s "$report/campaign.json" ]]; then
+              controls="$(jq -r '.controls_pass // false' "$report/campaign.json" 2>/dev/null || echo false)"
+              if [[ "$script_rc" -eq 0 && "$test_rc" -eq 0 && "$controls" == "true" ]]; then
+                status="PASS"
+              elif [[ "$script_rc" -eq 2 && "$controls" == "false" ]]; then
+                status="SCIENTIFIC_FAIL"
+              elif [[ "$test_rc" -ne 0 ]]; then
+                status="TEST_FAIL"
+              else
+                status="EXECUTION_ERROR"
+              fi
+            elif [[ "$script_rc" -ne 0 ]]; then
+              status="EXECUTION_ERROR"
+            fi
+          fi
+
+          printf '%s\n' "$setup_rc" > "$report/setup-exit-code.txt"
+          printf '%s\n' "$script_rc" > "$report/script-exit-code.txt"
+          printf '%s\n' "$test_rc" > "$report/test-exit-code.txt"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "setup_exit_code=$setup_rc" >> "$GITHUB_OUTPUT"
+          echo "script_exit_code=$script_rc" >> "$GITHUB_OUTPUT"
+          echo "test_exit_code=$test_rc" >> "$GITHUB_OUTPUT"
+          echo "Scientific task status: $status"
+          exit 0
+
+      - name: Record provenance and checksums
+        if: always()
+        shell: bash
+        env:
+          RESULT_STATUS: ${{ steps.scientific.outputs.status || 'EXECUTION_ERROR' }}
+          SETUP_EXIT_CODE: ${{ steps.scientific.outputs.setup_exit_code || '125' }}
+          SCRIPT_EXIT_CODE: ${{ steps.scientific.outputs.script_exit_code || '125' }}
+          TEST_EXIT_CODE: ${{ steps.scientific.outputs.test_exit_code || '125' }}
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/k0-period4-birkhoff-jet"
+          mkdir -p "$report"
+          cp source/research/audits/scripts/k0_period4_birkhoff_jet.py "$report/" 2>/dev/null || true
+          cp source/research/audits/reports/LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json "$report/" 2>/dev/null || true
+          cp source/validation/python/tests/test_k0_period4_birkhoff_jet.py "$report/" 2>/dev/null || true
+          cp source/pyproject.toml source/uv.lock "$report/" 2>/dev/null || true
+          cp source/.github/workflows/k0-period4-birkhoff-jet.yml "$report/source-workflow.yml" 2>/dev/null || true
+          python - <<'PY'
+          import hashlib, json, os, platform, sys
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"k0-period4-birkhoff-jet"
+          def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None
+          metadata={
+            "schema_version":1,
+            "request_id":os.environ["REQUEST_ID"],
+            "request_digest":os.environ["REQUEST_DIGEST"],
+            "task_type":os.environ["TASK_TYPE"],
+            "result_status":os.environ["RESULT_STATUS"],
+            "setup_exit_code":int(os.environ["SETUP_EXIT_CODE"]),
+            "script_exit_code":int(os.environ["SCRIPT_EXIT_CODE"]),
+            "test_exit_code":int(os.environ["TEST_EXIT_CODE"]),
+            "source_repo":os.environ["SOURCE_REPO"],
+            "source_commit_sha":os.environ["SOURCE_SHA"],
+            "source_script_sha256":sha(root/"k0_period4_birkhoff_jet.py"),
+            "source_reference_sha256":sha(root/"LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json"),
+            "source_test_sha256":sha(root/"test_k0_period4_birkhoff_jet.py"),
+            "executor_repo":os.environ["GITHUB_REPOSITORY"],
+            "executor_commit_sha":os.environ["GITHUB_SHA"],
+            "executor_run_id":os.environ["GITHUB_RUN_ID"],
+            "python":sys.version,
+            "platform":platform.platform(),
+          }
+          (root/"response.json").write_text(json.dumps(metadata,indent=2,sort_keys=True)+"\n")
+          files=sorted(p for p in root.iterdir() if p.is_file() and p.name!="SHA256SUMS.txt")
+          (root/"SHA256SUMS.txt").write_text("".join(f"{sha(p)}  {p.name}\n" for p in files))
+          PY
+
+      - name: Upload scientific result package
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: k0-period4-birkhoff-jet-${{ github.run_id }}
+          path: ${{ runner.temp }}/k0-period4-birkhoff-jet/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish result to private fork branch
+        if: always()
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
+          RESULT_STATUS: ${{ steps.scientific.outputs.status || 'EXECUTION_ERROR' }}
+        run: |
+          set -euo pipefail
+          result_branch="scientific-results/$REQUEST_ID"
+          publish="$RUNNER_TEMP/result-publish"
+          if git ls-remote --exit-code "https://x-access-token:$TOKEN@github.com/Enzo-2025/vacuum_leakage.git" "refs/heads/$result_branch" >/dev/null 2>&1; then
+            echo "::error::Result branch already exists; refusing to overwrite."
+            exit 1
+          fi
+          mkdir -p "$publish"
+          cp "$RUNNER_TEMP/k0-period4-birkhoff-jet/"* "$publish/"
+          git -C "$publish" init -q
+          git -C "$publish" checkout -q -b "$result_branch"
+          git -C "$publish" config user.name "github-actions[bot]"
+          git -C "$publish" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$publish" add .
+          git -C "$publish" commit -qm "Publish scientific result $REQUEST_ID ($RESULT_STATUS)"
+          git -C "$publish" remote add origin "https://x-access-token:$TOKEN@github.com/Enzo-2025/vacuum_leakage.git"
+          git -C "$publish" push origin "HEAD:refs/heads/$result_branch"
