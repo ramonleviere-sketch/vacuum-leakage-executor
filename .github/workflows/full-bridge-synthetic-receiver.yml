@@ -56,7 +56,7 @@ jobs:
           [[ "$(jq -er '.fork_repo' <<< "$canonical_request")" == "$FORK_REPO" ]]
           [[ "$(jq -er '.executor_repo' <<< "$canonical_request")" == "$GITHUB_REPOSITORY" ]]
           canonical_status="$(jq -er '.status' <<< "$canonical_request")"
-          [[ "$canonical_status" == "fork_received" || "$canonical_status" == "fork_dispatched" ]]
+          [[ "$canonical_status" == "fork_dispatched" ]]
           [[ "$(jq -er '.fork_run_id' <<< "$canonical_request")" == "$FORK_RUN_ID" ]]
 
           canonical_digest="$(jq -c '{request_id:.request_id,protocol:.protocol,test_type:.test_type,source_repo:.source_repo,fork_repo:.fork_repo,executor_repo:.executor_repo,created_at:.created_at}' <<< "$canonical_request" | sha256sum | awk '{print $1}')"
