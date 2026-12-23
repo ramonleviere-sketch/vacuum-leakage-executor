@@ -1,5 +1,5 @@
 name: Full Bridge Synthetic Receiver
-run-name: full_bridge_probe ${{ github.event.client_payload.request_id }} fork=${{ github.event.client_payload.fork_run_id }} request=${{ github.event.client_payload.request_blob_sha }} digest=${{ github.event.client_payload.request_digest }}
+run-name: Full Bridge Synthetic Receiver
 
 on:
   repository_dispatch:
