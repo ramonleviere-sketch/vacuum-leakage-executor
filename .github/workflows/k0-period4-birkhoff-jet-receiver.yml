@@ -26,6 +26,7 @@ jobs:
       SOURCE_SHA: ${{ github.event.client_payload.source_commit_sha }}
       TASK_TYPE: ${{ github.event.client_payload.task_type }}
       REQUEST_DIGEST: ${{ github.event.client_payload.request_digest }}
+      CANONICAL_REQUEST_BLOB_SHA: ${{ github.event.client_payload.canonical_request_blob_sha }}
       FORK_CONTENTS_TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
     steps:
       - name: Validate immutable scientific task envelope
@@ -37,7 +38,19 @@ jobs:
           [[ "$SOURCE_SHA" == "5e511c5936d3a9eacc7b8eebcd25cf08d35a9e39" ]]
           [[ "$TASK_TYPE" == "k0_period4_birkhoff_jet_v1" ]]
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$CANONICAL_REQUEST_BLOB_SHA" =~ ^[0-9a-f]{40}$ ]]
           : "${FORK_CONTENTS_TOKEN:?Missing FORK_CONTENTS_TOKEN}"
+          : "${CANONICAL_READ_TOKEN:?Missing CANONICAL_READ_TOKEN}"
+          api="https://api.github.com/repos/HenriBori/vacuum_leakage/contents/executor-requests/active.json"
+          canonical_response="$(curl --fail-with-body --silent --show-error -H "Authorization: Bearer $CANONICAL_READ_TOKEN" -H "Accept: application/vnd.github+json" "$api?ref=main")"
+          [[ "$(jq -er '.sha' <<< "$canonical_response")" == "$CANONICAL_REQUEST_BLOB_SHA" ]]
+          canonical_request="$(jq -er '.content' <<< "$canonical_response" | base64 --decode)"
+          [[ "$(jq -er '.request_id' <<< "$canonical_request")" == "$REQUEST_ID" ]]
+          [[ "$(jq -er '.status' <<< "$canonical_request")" == "requested" ]]
+          [[ "$(jq -er '.task_type' <<< "$canonical_request")" == "$TASK_TYPE" ]]
+          [[ "$(jq -er '.source_commit_sha' <<< "$canonical_request")" == "$SOURCE_SHA" ]]
+          actual_digest="$(jq -cS . <<< "$canonical_request" | sha256sum | awk '{print $1}')"
+          [[ "$actual_digest" == "$REQUEST_DIGEST" ]]
 
       - name: Persist create-only executor claim
         id: claim
