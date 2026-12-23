@@ -2,7 +2,7 @@ name: Synthetic Dispatch Receiver
 
 on:
   repository_dispatch:
-    types: [synthetic_roundtrip]
+    types: [disabled_public_synthetic_roundtrip]
 
 permissions:
   contents: write
