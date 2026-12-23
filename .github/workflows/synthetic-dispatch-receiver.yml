@@ -237,6 +237,7 @@ jobs:
               for i in range(4):
                   number(f"{prefix}_strobe_{i}_real",row["pts"][i,0])
                   number(f"{prefix}_strobe_{i}_imag",row["pts"][i,1])
+              for i in range(2):
                   for j in range(2):
                       number(f"{prefix}_monodromy_m{i}{j}",row["M"][i,j])
                       number(f"{prefix}_fd_m{i}{j}",row["fd"][i,j])
