@@ -1,9 +1,9 @@
 name: K0 period-4 Birkhoff jet scientific receiver
-run-name: Private science receiver disabled
+run-name: Private K0 Birkhoff scientific execution
 
 on:
   repository_dispatch:
-    types: [disabled_private_science_receiver]
+    types: [k0_period4_birkhoff_jet]
 
 permissions:
   contents: read
