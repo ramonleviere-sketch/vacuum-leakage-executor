@@ -1,5 +1,5 @@
 name: Birkhoff interval receiver
-run-name: Birkhoff interval ${ github.event.client_payload.request_id }}
+run-name: Birkhoff interval ${{ github.event.client_payload.request_id }}
 
 on:
   repository_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: birkhoff-interval-${ github.event.client_payload.request_id }}
+  group: birkhoff-interval-${{ github.event.client_payload.request_id }}
   cancel-in-progress: false
 
 jobs:
@@ -21,14 +21,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      REQUEST_ID: ${ github.event.client_payload.request_id }}
-      SOURCE_REPO: ${ github.event.client_payload.source_repo }}
-      SOURCE_REF: ${ github.event.client_payload.source_ref }}
-      SOURCE_COMMIT_SHA: ${ github.event.client_payload.source_commit_sha }}
-      REQUEST_BLOB_SHA: ${ github.event.client_payload.request_blob_sha }}
-      REQUEST_COMMIT_SHA: ${ github.event.client_payload.request_commit_sha }}
-      TASK_TYPE: ${ github.event.client_payload.task_type }}
-      TASK_N: ${ github.event.client_payload.task_n }}
+      REQUEST_ID: ${{ github.event.client_payload.request_id }}
+      SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
+      SOURCE_REF: ${{ github.event.client_payload.source_ref }}
+      SOURCE_COMMIT_SHA: ${{ github.event.client_payload.source_commit_sha }}
+      REQUEST_BLOB_SHA: ${{ github.event.client_payload.request_blob_sha }}
+      REQUEST_COMMIT_SHA: ${{ github.event.client_payload.request_commit_sha }}
+      TASK_TYPE: ${{ github.event.client_payload.task_type }}
+      TASK_N: ${{ github.event.client_payload.task_n }}
     steps:
       - name: Validate fixed task envelope
         shell: bash
@@ -46,8 +46,8 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: henribori72-ctrl/vacuum_leakage
-          ref: ${ github.event.client_payload.source_commit_sha }}
-          token: ${ secrets.FORK_CONTENTS_TOKEN }}
+          ref: ${{ github.event.client_payload.source_commit_sha }}
+          token: ${{ secrets.FORK_CONTENTS_TOKEN }}
           path: source
           fetch-depth: 1
           persist-credentials: false
@@ -103,18 +103,18 @@ jobs:
       - name: Record response metadata and checksums
         shell: bash
         env:
-          EXIT_CODE: ${ steps.calculation.outputs.exit_code }}
-          REPORT_DIR: ${ runner.temp }}/birkhoff-report
-          EXECUTOR_REPO: ${ github.repository }}
-          EXECUTOR_SHA: ${ github.sha }}
-          EXECUTOR_RUN_ID: ${ github.run_id }}
-          REQUEST_ID: ${ github.event.client_payload.request_id }}
-          SOURCE_REPO: ${ github.event.client_payload.source_repo }}
-          SOURCE_REF: ${ github.event.client_payload.source_ref }}
-          SOURCE_COMMIT_SHA: ${ github.event.client_payload.source_commit_sha }}
-          REQUEST_BLOB_SHA: ${ github.event.client_payload.request_blob_sha }}
-          REQUEST_COMMIT_SHA: ${ github.event.client_payload.request_commit_sha }}
-          TASK_TYPE: ${ github.event.client_payload.task_type }}
+          EXIT_CODE: ${{ steps.calculation.outputs.exit_code }}
+          REPORT_DIR: ${{ runner.temp }}/birkhoff-report
+          EXECUTOR_REPO: ${{ github.repository }}
+          EXECUTOR_SHA: ${{ github.sha }}
+          EXECUTOR_RUN_ID: ${{ github.run_id }}
+          REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
+          SOURCE_REF: ${{ github.event.client_payload.source_ref }}
+          SOURCE_COMMIT_SHA: ${{ github.event.client_payload.source_commit_sha }}
+          REQUEST_BLOB_SHA: ${{ github.event.client_payload.request_blob_sha }}
+          REQUEST_COMMIT_SHA: ${{ github.event.client_payload.request_commit_sha }}
+          TASK_TYPE: ${{ github.event.client_payload.task_type }}
         run: |
           set -euo pipefail
           export RUNNER_OS_IMAGE="$(printenv ImageOS || true)"
@@ -186,7 +186,7 @@ jobs:
       - name: Publish result to a temporary private fork branch
         shell: bash
         env:
-          FORK_CONTENTS_TOKEN: ${ secrets.FORK_CONTENTS_TOKEN }}
+          FORK_CONTENTS_TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
         run: |
           set -euo pipefail
           if [[ -z "$FORK_CONTENTS_TOKEN" ]]; then
@@ -216,7 +216,7 @@ jobs:
       - name: Notify the private fork that the result is ready
         shell: bash
         env:
-          FORK_CONTENTS_TOKEN: ${ secrets.FORK_CONTENTS_TOKEN }}
+          FORK_CONTENTS_TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
         run: |
           set -euo pipefail
           payload="$(jq -n \
