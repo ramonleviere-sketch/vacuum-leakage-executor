@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   remove-completed-run:
+    if: github.event.sender.login == 'ramonleviere-sketch'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
