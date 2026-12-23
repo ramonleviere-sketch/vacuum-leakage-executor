@@ -1,5 +1,5 @@
 name: Full Bridge Synthetic Receiver
-run-name: full_bridge_probe ${{ github.event.client_payload.request_id }} fork=${{ github.event.client_payload.fork_run_id }} request=${{ github.event.client_payload.request_blob_sha }}
+run-name: full_bridge_probe ${{ github.event.client_payload.request_id }} fork=${{ github.event.client_payload.fork_run_id }} request=${{ github.event.client_payload.request_blob_sha }} digest=${{ github.event.client_payload.request_digest }}
 
 on:
   repository_dispatch:
@@ -25,7 +25,9 @@ jobs:
           SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
           FORK_REPO: ${{ github.event.client_payload.fork_repo }}
           REQUEST_BLOB_SHA: ${{ github.event.client_payload.request_blob_sha }}
+          REQUEST_DIGEST: ${{ github.event.client_payload.request_digest }}
           FORK_RUN_ID: ${{ github.event.client_payload.fork_run_id }}
+          CANONICAL_READ_TOKEN: ${{ secrets.CANONICAL_READ_TOKEN }}
           ACK_TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
         run: |
           set -euo pipefail
@@ -35,14 +37,39 @@ jobs:
           [[ "$FORK_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$REQUEST_BLOB_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$FORK_RUN_ID" =~ ^[0-9]+$ ]]
+
+          : "${CANONICAL_READ_TOKEN:?Missing CANONICAL_READ_TOKEN (read-only access to HenriBori/vacuum_leakage contents)}"
+          [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+
+          canonical_api="https://api.github.com/repos/$SOURCE_REPO/contents/communication-tests/requests/active.json?ref=main"
+          canonical_response="$(curl --fail-with-body --silent --show-error \
+            -H "Authorization: Bearer $CANONICAL_READ_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" "$canonical_api")"
+          [[ "$(jq -er '.path' <<< "$canonical_response")" == "communication-tests/requests/active.json" ]]
+          canonical_request="$(jq -er '.content' <<< "$canonical_response" | base64 --decode)"
+
+          [[ "$(jq -er '.request_id' <<< "$canonical_request")" == "$REQUEST_ID" ]]
+          [[ "$(jq -er '.protocol' <<< "$canonical_request")" == "canonical_fork_executor_v1" ]]
+          [[ "$(jq -er '.test_type' <<< "$canonical_request")" == "repository_communication_only" ]]
+          [[ "$(jq -er '.source_repo' <<< "$canonical_request")" == "$SOURCE_REPO" ]]
+          [[ "$(jq -er '.fork_repo' <<< "$canonical_request")" == "$FORK_REPO" ]]
+          [[ "$(jq -er '.executor_repo' <<< "$canonical_request")" == "$GITHUB_REPOSITORY" ]]
+          canonical_status="$(jq -er '.status' <<< "$canonical_request")"
+          [[ "$canonical_status" == "fork_received" || "$canonical_status" == "fork_dispatched" ]]
+          [[ "$(jq -er '.fork_run_id' <<< "$canonical_request")" == "$FORK_RUN_ID" ]]
+
+          canonical_digest="$(jq -c '{request_id:.request_id,protocol:.protocol,test_type:.test_type,source_repo:.source_repo,fork_repo:.fork_repo,executor_repo:.executor_repo,created_at:.created_at}' <<< "$canonical_request" | sha256sum | awk '{print $1}')"
+          [[ "$canonical_digest" == "$REQUEST_DIGEST" ]]
           payload="$(jq -n \
             --arg id "$REQUEST_ID" \
             --arg blob "$REQUEST_BLOB_SHA" \
+            --arg digest "$REQUEST_DIGEST" \
             --arg fork_run "$FORK_RUN_ID" \
             --arg executor "$GITHUB_REPOSITORY" \
             --arg executor_run "$GITHUB_RUN_ID" \
             --arg executor_sha "$GITHUB_SHA" \
-            '{event_type:"full_bridge_probe_ack",client_payload:{request_id:$id,request_blob_sha:$blob,fork_run_id:$fork_run,executor_repo:$executor,executor_run_id:$executor_run,executor_sha:$executor_sha}}')"
+            '{event_type:"full_bridge_probe_ack",client_payload:{request_id:$id,request_blob_sha:$blob,request_digest:$digest,fork_run_id:$fork_run,executor_repo:$executor,executor_run_id:$executor_run,executor_sha:$executor_sha}}')"
           curl --fail-with-body --silent --show-error \
             --request POST \
             --url "https://api.github.com/repos/Enzo-2025/vacuum_leakage/dispatches" \
