@@ -16,9 +16,9 @@ jobs:
       - name: Validate and delete the completed computation run
         shell: bash
         env:
-          TARGET_RUN_ID: ${ github.event.client_payload.executor_run_id }}
-          REQUEST_ID: ${ github.event.client_payload.request_id }}
-          GH_TOKEN: ${ github.token }}
+          TARGET_RUN_ID: ${{ github.event.client_payload.executor_run_id }}
+          REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$REQUEST_ID" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,79}$ ]]
@@ -38,6 +38,7 @@ jobs:
           done
           [[ "$(jq -r '.path // empty' <<< "$run_data")" == ".github/workflows/birkhoff-interval-receiver.yml" ]]
           [[ "$(jq -r '.event // empty' <<< "$run_data")" == "repository_dispatch" ]]
+          [[ "$(jq -r '.display_title // empty' <<< "$run_data")" == "Birkhoff interval $REQUEST_ID" ]]
           [[ "$(jq -r '.status // empty' <<< "$run_data")" == "completed" ]]
           curl --fail-with-body --silent --show-error -X DELETE "$api" \
             -H "Authorization: Bearer $GH_TOKEN" \
