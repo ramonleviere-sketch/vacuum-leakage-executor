@@ -40,6 +40,7 @@ jobs:
           : "${FORK_CONTENTS_TOKEN:?Missing FORK_CONTENTS_TOKEN}"
 
       - name: Persist create-only executor claim
+        id: claim
         shell: bash
         env:
           TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
@@ -67,6 +68,7 @@ jobs:
           echo "Create-only claim persisted before scientific computation."
 
       - name: Checkout exact private source revision
+        if: steps.claim.outcome == 'success'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: Enzo-2025/vacuum_leakage
@@ -77,6 +79,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned uv and CPython
+        if: steps.claim.outcome == 'success'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: "0.13.14"
@@ -86,6 +89,7 @@ jobs:
             source/uv.lock
 
       - name: Execute locked scientific calculation and focused tests
+        if: steps.claim.outcome == 'success'
         id: scientific
         shell: bash
         run: |
@@ -150,7 +154,7 @@ jobs:
           exit 0
 
       - name: Record provenance and checksums
-        if: always()
+        if: always() && steps.claim.outcome == 'success'
         shell: bash
         env:
           RESULT_STATUS: ${{ steps.scientific.outputs.status || 'EXECUTION_ERROR' }}
@@ -197,7 +201,7 @@ jobs:
           PY
 
       - name: Upload scientific result package
-        if: always()
+        if: always() && steps.claim.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: k0-period4-birkhoff-jet-${{ github.run_id }}
@@ -206,7 +210,7 @@ jobs:
           retention-days: 90
 
       - name: Publish result to private fork branch
-        if: always()
+        if: always() && steps.claim.outcome == 'success'
         shell: bash
         env:
           TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
@@ -229,3 +233,16 @@ jobs:
           git -C "$publish" commit -qm "Publish scientific result $REQUEST_ID ($RESULT_STATUS)"
           git -C "$publish" remote add origin "https://x-access-token:$TOKEN@github.com/Enzo-2025/vacuum_leakage.git"
           git -C "$publish" push origin "HEAD:refs/heads/$result_branch"
+
+      - name: Fail the workflow when the scientific result is not PASS
+        if: always() && steps.claim.outcome == 'success'
+        shell: bash
+        env:
+          RESULT_STATUS: ${{ steps.scientific.outputs.status || 'EXECUTION_ERROR' }}
+        run: |
+          set -euo pipefail
+          if [[ "$RESULT_STATUS" != "PASS" ]]; then
+            echo "::error::Scientific task completed with status $RESULT_STATUS; inspect the archived result package."
+            exit 1
+          fi
+          echo "Scientific calculation and focused tests passed."
