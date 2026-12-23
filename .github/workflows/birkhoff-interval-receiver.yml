@@ -1,0 +1,236 @@
+name: Birkhoff interval receiver
+run-name: Birkhoff interval ${ github.event.client_payload.request_id }}
+
+on:
+  repository_dispatch:
+    types: [birkhoff_interval_jet]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: birkhoff-interval-${ github.event.client_payload.request_id }}
+  cancel-in-progress: false
+
+jobs:
+  execute-private-source:
+    if: >-
+      github.event.sender.login == 'ramonleviere-sketch' &&
+      github.event.client_payload.source_repo == 'henribori72-ctrl/vacuum_leakage' &&
+      github.event.client_payload.task_type == 'k0_period4_birkhoff_v1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      REQUEST_ID: ${ github.event.client_payload.request_id }}
+      SOURCE_REPO: ${ github.event.client_payload.source_repo }}
+      SOURCE_REF: ${ github.event.client_payload.source_ref }}
+      SOURCE_COMMIT_SHA: ${ github.event.client_payload.source_commit_sha }}
+      REQUEST_BLOB_SHA: ${ github.event.client_payload.request_blob_sha }}
+      REQUEST_COMMIT_SHA: ${ github.event.client_payload.request_commit_sha }}
+      TASK_TYPE: ${ github.event.client_payload.task_type }}
+      TASK_N: ${ github.event.client_payload.task_n }}
+    steps:
+      - name: Validate fixed task envelope
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_ID" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,79}$ ]]
+          [[ "$SOURCE_REPO" == "henribori72-ctrl/vacuum_leakage" ]]
+          [[ "$SOURCE_REF" == "validation/k0-period4-birkhoff-interval-20261223" ]]
+          [[ "$SOURCE_COMMIT_SHA" == "ed90747876d7089ec073e23311374f9dc372b408" ]]
+          [[ "$REQUEST_BLOB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$REQUEST_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$TASK_TYPE" == "k0_period4_birkhoff_v1" && "$TASK_N" == "0" ]]
+
+      - name: Check out exact private source commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: henribori72-ctrl/vacuum_leakage
+          ref: ${ github.event.client_payload.source_commit_sha }}
+          token: ${ secrets.FORK_CONTENTS_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install pinned uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: "0.13.14"
+          enable-cache: true
+
+      - name: Install exact Python runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv python install 3.13.18
+          uv python find 3.13.18
+          [[ "$(git -C source rev-parse HEAD)" == "$SOURCE_COMMIT_SHA" ]]
+          [[ -f source/research/audits/scripts/k0_period4_birkhoff_interval.py ]]
+          [[ -f source/validation/python/tests/test_k0_period4_birkhoff_interval.py ]]
+
+      - name: Test interval-jet recurrence and complex-ball operations
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.13.18 \
+            --with python-flint==0.9.0 --with pytest==9.2.0 \
+            python -m pytest -q source/validation/python/tests/test_k0_period4_birkhoff_interval.py
+
+      - name: Execute interval jet and Birkhoff enclosure
+        id: calculation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/birkhoff-report"
+          set +e
+          uv run --no-project --python 3.13.18 \
+            --with python-flint==0.9.0 \
+            python source/research/audits/scripts/k0_period4_birkhoff_interval.py \
+            --output-dir "$RUNNER_TEMP/birkhoff-report" \
+            > "$RUNNER_TEMP/birkhoff-report/run.log" 2>&1
+          rc=$?
+          set -e
+          echo "$rc" > "$RUNNER_TEMP/birkhoff-report/exit-code.txt"
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+          if [[ ! -s "$RUNNER_TEMP/birkhoff-report/certificate.json" ]]; then
+            printf '{"status":"EXECUTION_ERROR","reason":"certificate.json was not produced"}\n' \
+              > "$RUNNER_TEMP/birkhoff-report/certificate.json"
+          fi
+          if [[ ! -f "$RUNNER_TEMP/birkhoff-report/summary.txt" ]]; then
+            printf 'No summary.txt was produced.\n' > "$RUNNER_TEMP/birkhoff-report/summary.txt"
+          fi
+
+      - name: Record response metadata and checksums
+        shell: bash
+        env:
+          EXIT_CODE: ${ steps.calculation.outputs.exit_code }}
+          REPORT_DIR: ${ runner.temp }}/birkhoff-report
+          EXECUTOR_REPO: ${ github.repository }}
+          EXECUTOR_SHA: ${ github.sha }}
+          EXECUTOR_RUN_ID: ${ github.run_id }}
+          REQUEST_ID: ${ github.event.client_payload.request_id }}
+          SOURCE_REPO: ${ github.event.client_payload.source_repo }}
+          SOURCE_REF: ${ github.event.client_payload.source_ref }}
+          SOURCE_COMMIT_SHA: ${ github.event.client_payload.source_commit_sha }}
+          REQUEST_BLOB_SHA: ${ github.event.client_payload.request_blob_sha }}
+          REQUEST_COMMIT_SHA: ${ github.event.client_payload.request_commit_sha }}
+          TASK_TYPE: ${ github.event.client_payload.task_type }}
+        run: |
+          set -euo pipefail
+          export RUNNER_OS_IMAGE="$(printenv ImageOS || true)"
+          export RUNNER_IMAGE_VERSION="$(printenv ImageVersion || true)"
+          [[ -n "$RUNNER_OS_IMAGE" ]] || export RUNNER_OS_IMAGE="unknown"
+          [[ -n "$RUNNER_IMAGE_VERSION" ]] || export RUNNER_IMAGE_VERSION="unknown"
+          uv run --no-project --python 3.13.18 \
+            --with python-flint==0.9.0 \
+            python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import platform
+          import flint
+          from pathlib import Path
+
+          root = Path(os.environ["REPORT_DIR"])
+          def sha(path):
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+
+          cert_path = root / "certificate.json"
+          cert = json.loads(cert_path.read_text(encoding="utf-8"))
+          cert_status = cert.get("status", "EXECUTION_ERROR")
+          code = int(os.environ["EXIT_CODE"])
+          if code == 0 and cert_status == "PASS":
+              status = "PASS"
+          elif cert_status == "FAIL":
+              status = "SCIENTIFIC_FAIL"
+          else:
+              status = "EXECUTION_ERROR"
+
+          script = Path("source/research/audits/scripts/k0_period4_birkhoff_interval.py")
+          report = {
+              "schema_version": 1,
+              "request_id": os.environ["REQUEST_ID"],
+              "task_type": os.environ["TASK_TYPE"],
+              "task_n": 0,
+              "result_status": status,
+              "script_exit_code": code,
+              "source_repo": os.environ["SOURCE_REPO"],
+              "source_ref": os.environ["SOURCE_REF"],
+              "source_commit_sha": os.environ["SOURCE_COMMIT_SHA"],
+              "source_script_sha256": sha(script),
+              "request_blob_sha": os.environ["REQUEST_BLOB_SHA"],
+              "request_commit_sha": os.environ["REQUEST_COMMIT_SHA"],
+              "executor_repo": os.environ["EXECUTOR_REPO"],
+              "executor_commit_sha": os.environ["EXECUTOR_SHA"],
+              "executor_run_id": os.environ["EXECUTOR_RUN_ID"],
+              "runner_os_image": os.environ["RUNNER_OS_IMAGE"],
+              "runner_image_version": os.environ["RUNNER_IMAGE_VERSION"],
+              "python_version": platform.python_version(),
+              "python_flint_version": flint.__version__,
+              "arb_precision_bits": 640,
+              "certificate_sha256": sha(cert_path),
+              "summary_sha256": sha(root / "summary.txt"),
+              "run_log_sha256": sha(root / "run.log"),
+          }
+          (root / "response.json").write_text(
+              json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          names = ("response.json", "certificate.json", "summary.txt", "run.log", "exit-code.txt")
+          (root / "SHA256SUMS").write_text(
+              "".join(f"{sha(root / name)}  {name}\n" for name in names),
+              encoding="utf-8",
+          )
+          print("Private result package prepared; scientific status:", status)
+          PY
+
+      - name: Publish result to a temporary private fork branch
+        shell: bash
+        env:
+          FORK_CONTENTS_TOKEN: ${ secrets.FORK_CONTENTS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$FORK_CONTENTS_TOKEN" ]]; then
+            echo "::error::Missing FORK_CONTENTS_TOKEN."
+            exit 1
+          fi
+          result_branch="executor-results/$REQUEST_ID"
+          publish="$RUNNER_TEMP/private-result"
+          if git ls-remote --exit-code \
+            "https://x-access-token:$FORK_CONTENTS_TOKEN@github.com/henribori72-ctrl/vacuum_leakage.git" \
+            "refs/heads/$result_branch" >/dev/null 2>&1; then
+            echo "::error::A result branch already exists for this request; refusing to overwrite it."
+            exit 1
+          fi
+          mkdir -p "$publish"
+          cp "$RUNNER_TEMP/birkhoff-report/"* "$publish/"
+          git -C "$publish" init
+          git -C "$publish" checkout -b "$result_branch"
+          git -C "$publish" config user.name "github-actions[bot]"
+          git -C "$publish" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$publish" add response.json certificate.json summary.txt run.log exit-code.txt SHA256SUMS
+          git -C "$publish" commit -m "Stage private Birkhoff result $REQUEST_ID"
+          git -C "$publish" remote add origin \
+            "https://x-access-token:$FORK_CONTENTS_TOKEN@github.com/henribori72-ctrl/vacuum_leakage.git"
+          git -C "$publish" push origin "HEAD:refs/heads/$result_branch"
+
+      - name: Notify the private fork that the result is ready
+        shell: bash
+        env:
+          FORK_CONTENTS_TOKEN: ${ secrets.FORK_CONTENTS_TOKEN }}
+        run: |
+          set -euo pipefail
+          payload="$(jq -n \
+            --arg id "$REQUEST_ID" \
+            --arg task "$TASK_TYPE" \
+            --arg branch "executor-results/$REQUEST_ID" \
+            --arg run "$GITHUB_RUN_ID" \
+            --arg blob "$REQUEST_BLOB_SHA" \
+            --arg source_sha "$SOURCE_COMMIT_SHA" \
+            '{event_type:"executor_result_ready",client_payload:{request_id:$id,task_type:$task,result_branch:$branch,executor_run_id:$run,request_blob_sha:$blob,source_commit_sha:$source_sha}}')"
+          curl --fail-with-body --silent --show-error -X POST \
+            "https://api.github.com/repos/henribori72-ctrl/vacuum_leakage/dispatches" \
+            -H "Authorization: Bearer $FORK_CONTENTS_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            --data "$payload"
+          echo "Result notification sent to the private fork."
