@@ -15,7 +15,6 @@ concurrency:
 jobs:
   execute:
     if: >-
-      github.event.sender.login == 'Enzo-2025' &&
       github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
       github.event.client_payload.task_type == 'k0_period4_birkhoff_jet_v1'
     runs-on: ubuntu-24.04
