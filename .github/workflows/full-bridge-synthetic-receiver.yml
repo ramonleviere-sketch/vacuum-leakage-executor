@@ -13,35 +13,35 @@ concurrency:
 
 jobs:
   acknowledge:
-    if: github.event.client_payload.source_repo == 'HenriBori/vacuum_leakage' && github.event.client_payload.staging_repo == 'Enzo-2025/vacuum_leakage'
+    if: github.event.client_payload.source_repo == 'HenriBori/vacuum_leakage' && github.event.client_payload.fork_repo == 'Enzo-2025/vacuum_leakage'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Validate synthetic envelope and return acknowledgement to staging
+      - name: Validate synthetic envelope and return acknowledgement to fork
         shell: bash
         env:
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
           SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
-          STAGING_REPO: ${{ github.event.client_payload.staging_repo }}
+          FORK_REPO: ${{ github.event.client_payload.fork_repo }}
           REQUEST_BLOB_SHA: ${{ github.event.client_payload.request_blob_sha }}
-          STAGING_RUN_ID: ${{ github.event.client_payload.staging_run_id }}
+          FORK_RUN_ID: ${{ github.event.client_payload.fork_run_id }}
           ACK_TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
         run: |
           set -euo pipefail
           : "${ACK_TOKEN:?Missing FORK_CONTENTS_TOKEN}"
           [[ "$REQUEST_ID" =~ ^[A-Za-z0-9._-]{1,80}$ ]]
           [[ "$SOURCE_REPO" == "HenriBori/vacuum_leakage" ]]
-          [[ "$STAGING_REPO" == "Enzo-2025/vacuum_leakage" ]]
+          [[ "$FORK_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$REQUEST_BLOB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$STAGING_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$FORK_RUN_ID" =~ ^[0-9]+$ ]]
           payload="$(jq -n \
             --arg id "$REQUEST_ID" \
             --arg blob "$REQUEST_BLOB_SHA" \
-            --arg staging_run "$STAGING_RUN_ID" \
+            --arg fork_run "$FORK_RUN_ID" \
             --arg executor "$GITHUB_REPOSITORY" \
             --arg executor_run "$GITHUB_RUN_ID" \
             --arg executor_sha "$GITHUB_SHA" \
-            '{event_type:"full_bridge_probe_ack",client_payload:{request_id:$id,request_blob_sha:$blob,staging_run_id:$staging_run,executor_repo:$executor,executor_run_id:$executor_run,executor_sha:$executor_sha}}')"
+            '{event_type:"full_bridge_probe_ack",client_payload:{request_id:$id,request_blob_sha:$blob,fork_run_id:$fork_run,executor_repo:$executor,executor_run_id:$executor_run,executor_sha:$executor_sha}}')"
           curl --fail-with-body --silent --show-error \
             --request POST \
             --url "https://api.github.com/repos/Enzo-2025/vacuum_leakage/dispatches" \
@@ -50,4 +50,4 @@ jobs:
             --header "X-GitHub-Api-Version: 2022-11-28" \
             --header "Content-Type: application/json" \
             --data "$payload"
-          echo "Synthetic full-bridge acknowledgement dispatched to staging."
+          echo "Synthetic full-bridge acknowledgement dispatched to fork."
