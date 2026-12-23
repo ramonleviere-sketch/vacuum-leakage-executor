@@ -1,0 +1,47 @@
+name: Remove completed Birkhoff execution logs
+
+on:
+  repository_dispatch:
+    types: [cleanup_birkhoff_run]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  remove-completed-run:
+    if: github.event.sender.login == 'ramonleviere-sketch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Validate and delete the completed computation run
+        shell: bash
+        env:
+          TARGET_RUN_ID: ${{ github.event.client_payload.executor_run_id }}
+          REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_ID" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,79}$ ]]
+          [[ "$TARGET_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$TARGET_RUN_ID" != "$GITHUB_RUN_ID" ]]
+          api="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$TARGET_RUN_ID"
+          run_data=""
+          for attempt in $(seq 1 12); do
+            run_data="$(curl --fail --silent --show-error \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" "$api" 2>/dev/null || true)"
+            state="$(jq -r '.status // empty' <<< "$run_data")"
+            if [[ "$state" == "completed" ]]; then
+              break
+            fi
+            sleep 5
+          done
+          [[ "$(jq -r '.path // empty' <<< "$run_data")" == ".github/workflows/birkhoff-interval-receiver.yml" ]]
+          [[ "$(jq -r '.event // empty' <<< "$run_data")" == "repository_dispatch" ]]
+          [[ "$(jq -r '.display_title // empty' <<< "$run_data")" == "Birkhoff interval $REQUEST_ID" ]]
+          [[ "$(jq -r '.status // empty' <<< "$run_data")" == "completed" ]]
+          curl --fail-with-body --silent --show-error -X DELETE "$api" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json"
+          echo "Deleted completed Birkhoff computation run $TARGET_RUN_ID for request $REQUEST_ID."
