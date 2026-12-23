@@ -1,9 +1,9 @@
 name: K0 period-4 Birkhoff jet scientific receiver
-run-name: K0 Birkhoff jet ${{ github.event.client_payload.request_id }}
+run-name: Private science receiver disabled
 
 on:
   repository_dispatch:
-    types: [k0_period4_birkhoff_jet]
+    types: [disabled_private_science_receiver]
 
 permissions:
   contents: read
