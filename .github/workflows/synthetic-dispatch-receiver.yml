@@ -275,6 +275,7 @@ jobs:
           fi
           {
             echo "test_type=independent_classical_orbit_computation"
+            echo "task_n=0"
             cat /tmp/orbit-result.txt
             echo "computation=PASS"
             echo "request_id=$REQUEST_ID"
