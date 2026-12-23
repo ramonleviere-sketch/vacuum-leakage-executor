@@ -14,8 +14,8 @@ concurrency:
 jobs:
   receive-synthetic-request:
     if: github.event.sender.login == 'ramonleviere-sketch' && github.event.client_payload.source_repo == 'HenriBori/vacuum_leakage'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Validate request envelope and fixed scientific computation
         shell: bash
@@ -41,7 +41,20 @@ jobs:
           ref: main
           fetch-depth: 1
 
-      - name: Independently solve the K=0 period-four orbit and monodromy
+      - name: Install pinned uv and CPython
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: "0.13.14"
+          enable-cache: true
+
+      - name: Install exact Python runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv python install 3.13.18
+          uv python find 3.13.18
+
+      - name: Independently solve and cross-check the K=0 period-four orbit
         shell: bash
         env:
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
@@ -50,86 +63,210 @@ jobs:
           REQUEST_COMMIT_SHA: ${{ github.event.client_payload.request_commit_sha }}
           TASK_TYPE: ${{ github.event.client_payload.task_type }}
           TASK_N: ${{ github.event.client_payload.task_n }}
-          EXECUTOR_SHA: ${{ github.sha }}
-          EXECUTOR_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           [[ "$TASK_TYPE" == "k0_period4_orbit_v1" && "$TASK_N" == "0" ]]
-          python3 -m venv /tmp/orbit-venv
-          /tmp/orbit-venv/bin/pip install --disable-pip-version-check numpy==2.2.6 scipy==1.15.3
-          /tmp/orbit-venv/bin/python - <<'PY' > /tmp/orbit-result.txt
+          uv run --no-project --python 3.13.18 \
+            --with numpy==2.2.6 --with scipy==1.15.3 \
+            python - <<'PY' > /tmp/orbit-result.txt
           import math
+          import os
+          import platform
+          import sys
           import numpy as np
           import scipy
           from scipy.integrate import solve_ivp
           from scipy.optimize import root
 
-          T = 2 * math.pi / 5
+          T = 2.0 * math.pi / 5.0
+          EPS = 1e-7
+          SETTINGS = (
+              {"name":"coarse", "rtol":2e-12, "atol":2e-14, "max_step_fraction":200},
+              {"name":"medium", "rtol":2e-13, "atol":2e-15, "max_step_fraction":500},
+              {"name":"fine", "rtol":5e-14, "atol":5e-16, "max_step_fraction":1000},
+          )
+          LIMITS = {
+              "p4_residual":1e-10,
+              "p2_antiperiodic_residual":1e-9,
+              "minimum_strobe_separation":1e-3,
+              "determinant_error":1e-8,
+              "finite_difference_relative_error":1e-5,
+              "root_convergence":1e-9,
+              "trace_convergence":1e-7,
+              "determinant_convergence":1e-8,
+              "rk4_residual":1e-8,
+              "rk4_monodromy_relative_error":1e-5,
+          }
+
           def field(t, z):
-              x, y = z
+              x, y = map(float, z)
               r2 = x*x + y*y
               g = 1.2 + 6.0*math.cos(5.0*t)
-              return np.array([0.5*y*(1+2*r2-2*g), -0.5*x*(1+2*r2+2*g)])
-          def jac(t, z):
-              x, y = z
+              return np.array([0.5*y*(1.0+2.0*r2-2.0*g),
+                               -0.5*x*(1.0+2.0*r2+2.0*g)])
+
+          def jacobian(t, z):
+              x, y = map(float, z)
               r2 = x*x + y*y
               g = 1.2 + 6.0*math.cos(5.0*t)
-              return np.array([[2*x*y, 0.5*(1+2*r2-2*g)+2*y*y],
-                               [-0.5*(1+2*r2+2*g)-2*x*x, -2*x*y]])
-          def flow(z0, variational=False):
-              if variational:
-                  y0 = np.r_[z0, np.eye(2).ravel()]
-                  def rhs(t, y):
-                      z = y[:2]
-                      M = y[2:].reshape(2,2)
-                      return np.r_[field(t,z), (jac(t,z) @ M).ravel()]
-              else:
-                  y0 = z0
-                  rhs = field
-              sol = solve_ivp(rhs, (0,4*T), y0, method="DOP853",
-                              rtol=2e-13, atol=2e-15, max_step=T/500)
+              return np.array([
+                  [2.0*x*y, 0.5*(1.0+2.0*r2-2.0*g)+2.0*y*y],
+                  [-0.5*(1.0+2.0*r2+2.0*g)-2.0*x*x, -2.0*x*y],
+              ])
+
+          def augmented_rhs(t, y):
+              z = y[:2]
+              M = y[2:].reshape(2,2)
+              return np.r_[field(t,z), (jacobian(t,z) @ M).ravel()]
+
+          def integrate(z0, setting, variational=False, strobes=False):
+              y0 = (np.r_[np.asarray(z0,dtype=float), np.eye(2).ravel()]
+                    if variational else np.asarray(z0,dtype=float))
+              rhs = augmented_rhs if variational else field
+              t_eval = np.arange(5,dtype=float)*T if strobes else None
+              sol = solve_ivp(
+                  rhs, (0.0,4.0*T), y0, method="DOP853",
+                  rtol=setting["rtol"], atol=setting["atol"],
+                  max_step=T/setting["max_step_fraction"], t_eval=t_eval,
+              )
               if not sol.success:
                   raise RuntimeError(sol.message)
-              return sol.y[:,-1]
-          shoot = root(lambda z: flow(z)-z, np.array([0.0689,0.0]),
-                       method="hybr", options={"xtol":1e-11})
-          if not shoot.success:
-              raise RuntimeError("period-four shooting did not converge: "+shoot.message)
-          z0 = np.asarray(shoot.x, dtype=float)
-          final = flow(z0, variational=True)
-          residual = float(np.linalg.norm(final[:2]-z0))
-          M = final[2:].reshape(2,2)
-          det = float(np.linalg.det(M))
-          trace = float(np.trace(M))
-          alpha = complex(z0[0],z0[1])
-          eig = np.linalg.eigvals(M)
-          ref_alpha = 0.06888633189375004
-          ref_trace = -1.91726908751331
-          ref_det = 1.0
-          alpha_error = abs(alpha-ref_alpha)
-          trace_error = abs(trace-ref_trace)
-          det_error = abs(det-ref_det)
-          passed = (residual < 1e-10 and alpha_error < 1e-8
-                    and trace_error < 1e-7 and det_error < 1e-8
-                    and -2.0 < trace < 2.0)
-          print(f"task_type=k0_period4_orbit_v1")
-          print(f"alpha0_real={alpha.real:.16g}")
-          print(f"alpha0_imag={alpha.imag:.16g}")
-          print(f"p4_residual={residual:.6e}")
-          print(f"monodromy_det={det:.16g}")
-          print(f"monodromy_trace={trace:.16g}")
-          print("multipliers="+",".join(f"{v.real:.15g}{v.imag:+.15g}j" for v in eig))
-          print(f"alpha_reference_abs_error={alpha_error:.6e}")
-          print(f"trace_reference_abs_error={trace_error:.6e}")
-          print(f"det_reference_abs_error={det_error:.6e}")
-          print(f"numpy_version={np.__version__}")
-          print(f"scipy_version={scipy.__version__}")
-          print(f"scientific_controls={'PASS' if passed else 'FAIL'}")
+              return sol
+
+          def p4(z0, setting):
+              return integrate(z0,setting).y[:,-1]
+
+          def solve_orbit(setting, guess):
+              shot = root(lambda z:p4(z,setting)-z, guess, method="hybr",
+                          options={"xtol":1e-11})
+              if not shot.success:
+                  raise RuntimeError("shooting failed: "+str(shot.message))
+              z0 = np.asarray(shot.x,dtype=float)
+              sol = integrate(z0,setting,variational=True,strobes=True)
+              zf = sol.y[:2,-1]
+              M = sol.y[2:,-1].reshape(2,2)
+              pts = sol.y[:2,:].T
+              fd = np.column_stack([
+                  (p4(z0+np.eye(2)[j]*EPS,setting)
+                   -p4(z0-np.eye(2)[j]*EPS,setting))/(2.0*EPS)
+                  for j in range(2)
+              ])
+              separation = min(float(np.linalg.norm(pts[i]-pts[j]))
+                               for i in range(4) for j in range(i+1,4))
+              return {
+                  "name":setting["name"], "z0":z0, "M":M,
+                  "residual":float(np.linalg.norm(zf-z0)),
+                  "anti":float(np.linalg.norm(pts[2]+z0)),
+                  "separation":separation,
+                  "det":float(np.linalg.det(M)),
+                  "trace":float(np.trace(M)),
+                  "fd_error":float(np.linalg.norm(fd-M)/np.linalg.norm(M)),
+                  "multipliers":np.linalg.eigvals(M),
+              }
+
+          def rk4(z0, steps_per_period=2000):
+              y = np.r_[np.asarray(z0,dtype=float),np.eye(2).ravel()]
+              h = T/steps_per_period
+              t = 0.0
+              for _ in range(4*steps_per_period):
+                  k1=augmented_rhs(t,y)
+                  k2=augmented_rhs(t+h/2.0,y+h*k1/2.0)
+                  k3=augmented_rhs(t+h/2.0,y+h*k2/2.0)
+                  k4=augmented_rhs(t+h,y+h*k3)
+                  y += h*(k1+2.0*k2+2.0*k3+k4)/6.0
+                  t += h
+              return y
+
+          rows=[]
+          guess=np.array([0.0689,0.0])
+          for setting in SETTINGS:
+              result=solve_orbit(setting,guess)
+              rows.append(result)
+              guess=result["z0"]
+          coarse, medium, fine = rows
+          rk = rk4(fine["z0"])
+          rk_M = rk[2:].reshape(2,2)
+          rk_residual=float(np.linalg.norm(rk[:2]-fine["z0"]))
+          rk_M_rel=float(np.linalg.norm(rk_M-fine["M"])/np.linalg.norm(fine["M"]))
+          root_conv=float(np.linalg.norm(coarse["z0"]-fine["z0"]))
+          trace_conv=abs(coarse["trace"]-fine["trace"])
+          det_conv=abs(coarse["det"]-fine["det"])
+
+          ref_alpha=0.06888633189375004+0.0j
+          alpha=complex(fine["z0"][0],fine["z0"][1])
+          alpha_error=abs(alpha-ref_alpha)
+          trace_error=abs(fine["trace"]-(-1.91726908751331))
+          det_error=abs(fine["det"]-1.0)
+
+          controls = {
+              "all_p4_residuals": all(x["residual"]<LIMITS["p4_residual"] for x in rows),
+              "all_p2_antiperiodic_residuals": all(x["anti"]<LIMITS["p2_antiperiodic_residual"] for x in rows),
+              "four_distinct_strobes": all(x["separation"]>LIMITS["minimum_strobe_separation"] for x in rows),
+              "area_preservation": all(abs(x["det"]-1.0)<LIMITS["determinant_error"] for x in rows),
+              "linearly_elliptic": all(-2.0<x["trace"]<2.0 for x in rows),
+              "finite_difference_monodromy": all(x["fd_error"]<LIMITS["finite_difference_relative_error"] for x in rows),
+              "root_tolerance_convergence": root_conv<LIMITS["root_convergence"],
+              "trace_tolerance_convergence": trace_conv<LIMITS["trace_convergence"],
+              "determinant_tolerance_convergence": det_conv<LIMITS["determinant_convergence"],
+              "rk4_return": rk_residual<LIMITS["rk4_residual"],
+              "rk4_monodromy": rk_M_rel<LIMITS["rk4_monodromy_relative_error"],
+              "reference_alpha": alpha_error<1e-8,
+              "reference_trace": trace_error<1e-7,
+              "reference_determinant": det_error<1e-8,
+          }
+          passed=all(controls.values())
+          def emit(key,value):
+              print(f"{key}={value}")
+          def number(key,value):
+              emit(key,format(float(value),".17g"))
+
+          emit("task_type","k0_period4_orbit_v1")
+          number("alpha0_real",alpha.real)
+          number("alpha0_imag",alpha.imag)
+          number("p4_residual",fine["residual"])
+          number("p2_antiperiodic_residual",fine["anti"])
+          number("four_strobe_min_separation",fine["separation"])
+          number("monodromy_det",fine["det"])
+          number("monodromy_trace",fine["trace"])
+          emit("multipliers",",".join(f"{v.real:.16g}{v.imag:+.16g}j" for v in fine["multipliers"]))
+          number("alpha_reference_abs_error",alpha_error)
+          number("trace_reference_abs_error",trace_error)
+          number("det_reference_abs_error",det_error)
+          number("finite_difference_relative_error",fine["fd_error"])
+          number("coarse_fine_alpha_abs",root_conv)
+          number("coarse_fine_trace_abs",trace_conv)
+          number("coarse_fine_det_abs",det_conv)
+          number("rk4_p4_residual",rk_residual)
+          number("rk4_monodromy_relative_error",rk_M_rel)
+          number("rk4_monodromy_det",np.linalg.det(rk_M))
+          number("rk4_monodromy_trace",np.trace(rk_M))
+          emit("dop853_settings","coarse:2e-12,2e-14,T/200;medium:2e-13,2e-15,T/500;fine:5e-14,5e-16,T/1000")
+          emit("rk4_steps_per_period","2000")
+          emit("python_version",platform.python_version())
+          emit("numpy_version",np.__version__)
+          emit("scipy_version",scipy.__version__)
+          emit("runner_os",os.environ.get("ImageOS","unknown"))
+          emit("runner_image_version",os.environ.get("ImageVersion","unknown"))
+          emit("platform",platform.platform())
+          for name,value in controls.items():
+              emit("control_"+name,"PASS" if value else "FAIL")
+          emit("scientific_controls","PASS" if passed else "FAIL")
           if not passed:
               raise SystemExit(2)
           PY
           cat /tmp/orbit-result.txt
 
+      - name: Publish isolated response branch
+        shell: bash
+        env:
+          REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
+          REQUEST_BLOB_SHA: ${{ github.event.client_payload.request_blob_sha }}
+          REQUEST_COMMIT_SHA: ${{ github.event.client_payload.request_commit_sha }}
+        run: |
+          set -euo pipefail
+          EXECUTOR_SHA="$(git rev-parse HEAD)"
+          EXECUTOR_RUN_ID="$GITHUB_RUN_ID"
           branch="results/$REQUEST_ID"
           target="evidence/roundtrips/$REQUEST_ID"
           if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null 2>&1; then
