@@ -154,7 +154,7 @@ jobs:
               separation = min(float(np.linalg.norm(pts[i]-pts[j]))
                                for i in range(4) for j in range(i+1,4))
               return {
-                  "name":setting["name"], "z0":z0, "M":M,
+                  "name":setting["name"], "z0":z0, "return":zf, "M":M, "fd":fd, "pts":pts,
                   "residual":float(np.linalg.norm(zf-z0)),
                   "anti":float(np.linalg.norm(pts[2]+z0)),
                   "separation":separation,
@@ -229,6 +229,22 @@ jobs:
           number("monodromy_det",fine["det"])
           number("monodromy_trace",fine["trace"])
           emit("multipliers",",".join(f"{v.real:.16g}{v.imag:+.16g}j" for v in fine["multipliers"]))
+          for prefix,row in zip(("coarse","medium","fine"),rows):
+              number(f"{prefix}_alpha0_real",row["z0"][0])
+              number(f"{prefix}_alpha0_imag",row["z0"][1])
+              number(f"{prefix}_p4_return_real",row["return"][0])
+              number(f"{prefix}_p4_return_imag",row["return"][1])
+              for i in range(4):
+                  number(f"{prefix}_strobe_{i}_real",row["pts"][i,0])
+                  number(f"{prefix}_strobe_{i}_imag",row["pts"][i,1])
+                  for j in range(2):
+                      number(f"{prefix}_monodromy_m{i}{j}",row["M"][i,j])
+                      number(f"{prefix}_fd_m{i}{j}",row["fd"][i,j])
+          number("rk4_return_real",rk[0])
+          number("rk4_return_imag",rk[1])
+          for i in range(2):
+              for j in range(2):
+                  number(f"rk4_monodromy_m{i}{j}",rk_M[i,j])
           number("alpha_reference_abs_error",alpha_error)
           number("trace_reference_abs_error",trace_error)
           number("det_reference_abs_error",det_error)
