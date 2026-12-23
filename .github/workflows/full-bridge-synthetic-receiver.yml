@@ -61,6 +61,33 @@ jobs:
 
           canonical_digest="$(jq -c '{request_id:.request_id,protocol:.protocol,test_type:.test_type,source_repo:.source_repo,fork_repo:.fork_repo,executor_repo:.executor_repo,created_at:.created_at}' <<< "$canonical_request" | sha256sum | awk '{print $1}')"
           [[ "$canonical_digest" == "$REQUEST_DIGEST" ]]
+
+          # Atomic create-only idempotency claim in the fork. Omitting "sha"
+          # makes an existing claim a hard conflict; duplicate dispatches fail
+          # closed before any downstream acknowledgement or future task work.
+          claim_path="communication-tests/executor-claims/$REQUEST_ID.json"
+          claim_api="https://api.github.com/repos/$FORK_REPO/contents/$claim_path"
+          claim_content="$(jq -n \
+            --arg id "$REQUEST_ID" \
+            --arg digest "$REQUEST_DIGEST" \
+            --arg request_blob "$REQUEST_BLOB_SHA" \
+            --arg fork_run "$FORK_RUN_ID" \
+            --arg executor_repo "$GITHUB_REPOSITORY" \
+            --arg executor_run "$GITHUB_RUN_ID" \
+            --arg executor_sha "$GITHUB_SHA" \
+            --arg claimed_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{status:"EXECUTOR_CLAIMED",request_id:$id,request_digest:$digest,request_blob_sha:$request_blob,fork_run_id:$fork_run,executor_repo:$executor_repo,executor_run_id:$executor_run,executor_sha:$executor_sha,claimed_at:$claimed_at}')"
+          claim_encoded="$(printf '%s' "$claim_content" | base64 --wrap=0)"
+          claim_body="$(jq -n --arg message "Claim executor request exactly once $REQUEST_ID" \
+            --arg content "$claim_encoded" '{message:$message,content:$content}')"
+          curl --fail-with-body --silent --show-error --request PUT "$claim_api" \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $ACK_TOKEN" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --header "Content-Type: application/json" \
+            --data "$claim_body" >/dev/null
+          echo "Atomic executor claim created: $claim_path"
+
           payload="$(jq -n \
             --arg id "$REQUEST_ID" \
             --arg blob "$REQUEST_BLOB_SHA" \
