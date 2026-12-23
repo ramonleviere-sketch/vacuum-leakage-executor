@@ -9,9 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   acknowledge:
-    if: >-
-      github.event.sender.login == 'Enzo-2025' &&
-      github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage'
+    if: github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
