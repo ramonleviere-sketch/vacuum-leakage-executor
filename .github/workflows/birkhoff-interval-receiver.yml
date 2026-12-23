@@ -1,9 +1,9 @@
 name: Birkhoff interval receiver
-run-name: Birkhoff interval ${{ github.event.client_payload.request_id }}
+run-name: Private interval receiver disabled
 
 on:
   repository_dispatch:
-    types: [birkhoff_interval_jet]
+    types: [disabled_private_interval_receiver]
 
 permissions:
   contents: read
