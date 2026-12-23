@@ -26,6 +26,7 @@ jobs:
       SOURCE_SHA: ${{ github.event.client_payload.source_commit_sha }}
       TASK_TYPE: ${{ github.event.client_payload.task_type }}
       REQUEST_DIGEST: ${{ github.event.client_payload.request_digest }}
+      CANONICAL_READ_TOKEN: ${{ secrets.CANONICAL_READ_TOKEN }}
       CANONICAL_REQUEST_BLOB_SHA: ${{ github.event.client_payload.canonical_request_blob_sha }}
       FORK_CONTENTS_TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
     steps:
