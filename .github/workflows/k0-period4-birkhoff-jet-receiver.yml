@@ -234,6 +234,33 @@ jobs:
           git -C "$publish" remote add origin "https://x-access-token:$TOKEN@github.com/Enzo-2025/vacuum_leakage.git"
           git -C "$publish" push origin "HEAD:refs/heads/$result_branch"
 
+      - name: Notify fork asynchronously that the result is ready
+        if: always() && steps.claim.outcome == 'success' && steps.scientific.outputs.status != ''
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
+          RESULT_STATUS: ${{ steps.scientific.outputs.status }}
+        run: |
+          set -euo pipefail
+          payload="$(jq -n \
+            --arg id "$REQUEST_ID" \
+            --arg digest "$REQUEST_DIGEST" \
+            --arg source "$SOURCE_REPO" \
+            --arg sha "$SOURCE_SHA" \
+            --arg task "$TASK_TYPE" \
+            --arg branch "scientific-results/$REQUEST_ID" \
+            --arg status "$RESULT_STATUS" \
+            --arg executor_run "$GITHUB_RUN_ID" \
+            '{event_type:"scientific_result_ready",client_payload:{request_id:$id,request_digest:$digest,source_repo:$source,source_commit_sha:$sha,task_type:$task,result_branch:$branch,result_status:$status,executor_repo:"ramonleviere-sketch/vacuum-leakage-executor",executor_run_id:$executor_run}}')"
+          curl --fail-with-body --silent --show-error --request POST \
+            --url "https://api.github.com/repos/Enzo-2025/vacuum_leakage/dispatches" \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $TOKEN" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --header "Content-Type: application/json" \
+            --data "$payload"
+          echo "Fork notified; no polling or wait for fork-side processing."
+          
       - name: Fail the workflow when the scientific result is not PASS
         if: always() && steps.claim.outcome == 'success'
         shell: bash
