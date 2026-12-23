@@ -8,6 +8,8 @@ on:
 permissions:
   contents: read
 
+# A single active receiver per logical request. Replays are serialized and
+# resume the durable claim instead of being treated as fatal duplicates.
 concurrency:
   group: full-bridge-${{ github.event.client_payload.request_id }}
   cancel-in-progress: false
@@ -16,9 +18,9 @@ jobs:
   acknowledge:
     if: github.event.client_payload.source_repo == 'HenriBori/vacuum_leakage' && github.event.client_payload.fork_repo == 'Enzo-2025/vacuum_leakage'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Validate synthetic envelope and return acknowledgement to fork
+      - name: Validate request, recover executor claim, and return ACK
         shell: bash
         env:
           REQUEST_ID: ${{ github.event.client_payload.request_id }}
@@ -27,19 +29,19 @@ jobs:
           REQUEST_BLOB_SHA: ${{ github.event.client_payload.request_blob_sha }}
           REQUEST_DIGEST: ${{ github.event.client_payload.request_digest }}
           FORK_RUN_ID: ${{ github.event.client_payload.fork_run_id }}
+          TEST_FAILPOINT: ${{ github.event.client_payload.test_failpoint || 'none' }}
           CANONICAL_READ_TOKEN: ${{ secrets.CANONICAL_READ_TOKEN }}
           ACK_TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
         run: |
           set -euo pipefail
           : "${ACK_TOKEN:?Missing FORK_CONTENTS_TOKEN}"
+          : "${CANONICAL_READ_TOKEN:?Missing CANONICAL_READ_TOKEN}"
           [[ "$REQUEST_ID" =~ ^[A-Za-z0-9._-]{1,80}$ ]]
           [[ "$SOURCE_REPO" == "HenriBori/vacuum_leakage" ]]
           [[ "$FORK_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$REQUEST_BLOB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$FORK_RUN_ID" =~ ^[0-9]+$ ]]
-
-          : "${CANONICAL_READ_TOKEN:?Missing CANONICAL_READ_TOKEN (read-only access to HenriBori/vacuum_leakage contents)}"
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$FORK_RUN_ID" =~ ^[0-9]+$ ]]
 
           canonical_api="https://api.github.com/repos/$SOURCE_REPO/contents/communication-tests/requests/active.json?ref=main"
           canonical_response="$(curl --fail-with-body --silent --show-error \
@@ -48,61 +50,98 @@ jobs:
             -H "X-GitHub-Api-Version: 2022-11-28" "$canonical_api")"
           [[ "$(jq -er '.path' <<< "$canonical_response")" == "communication-tests/requests/active.json" ]]
           canonical_request="$(jq -er '.content' <<< "$canonical_response" | base64 --decode)"
-
           [[ "$(jq -er '.request_id' <<< "$canonical_request")" == "$REQUEST_ID" ]]
           [[ "$(jq -er '.protocol' <<< "$canonical_request")" == "canonical_fork_executor_v1" ]]
           [[ "$(jq -er '.test_type' <<< "$canonical_request")" == "repository_communication_only" ]]
           [[ "$(jq -er '.source_repo' <<< "$canonical_request")" == "$SOURCE_REPO" ]]
           [[ "$(jq -er '.fork_repo' <<< "$canonical_request")" == "$FORK_REPO" ]]
           [[ "$(jq -er '.executor_repo' <<< "$canonical_request")" == "$GITHUB_REPOSITORY" ]]
-          canonical_status="$(jq -er '.status' <<< "$canonical_request")"
-          [[ "$canonical_status" == "fork_dispatched" ]]
+          [[ "$(jq -er '.request_blob_sha' <<< "$canonical_request")" == "$REQUEST_BLOB_SHA" ]]
+          [[ "$(jq -er '.request_digest' <<< "$canonical_request")" == "$REQUEST_DIGEST" ]]
           [[ "$(jq -er '.fork_run_id' <<< "$canonical_request")" == "$FORK_RUN_ID" ]]
-
           canonical_digest="$(jq -c '{request_id:.request_id,protocol:.protocol,test_type:.test_type,source_repo:.source_repo,fork_repo:.fork_repo,executor_repo:.executor_repo,created_at:.created_at}' <<< "$canonical_request" | sha256sum | awk '{print $1}')"
           [[ "$canonical_digest" == "$REQUEST_DIGEST" ]]
 
-          # Atomic create-only idempotency claim in the fork. Omitting "sha"
-          # makes an existing claim a hard conflict; duplicate dispatches fail
-          # closed before any downstream acknowledgement or future task work.
+          canonical_status="$(jq -er '.status' <<< "$canonical_request")"
+          if [[ "$canonical_status" == "roundtrip_complete" ]]; then
+            echo "Request already completed; executor replay is a no-op."
+            exit 0
+          fi
+          [[ "$canonical_status" == "fork_dispatched" ]]
+
           claim_path="communication-tests/executor-claims/$REQUEST_ID.json"
           claim_api="https://api.github.com/repos/$FORK_REPO/contents/$claim_path"
+          claim_response="$(mktemp)"
+          claim_code="$(curl --silent --show-error --output "$claim_response" --write-out '%{http_code}' \
+            -H "Authorization: Bearer $ACK_TOKEN" -H "Accept: application/vnd.github+json" "$claim_api?ref=main")"
+          if [[ "$claim_code" == "200" ]]; then
+            claim_sha="$(jq -er '.sha' "$claim_response")"
+            existing_claim="$(jq -er '.content' "$claim_response" | base64 --decode)"
+            for pair in \
+              "request_id:$REQUEST_ID" \
+              "request_digest:$REQUEST_DIGEST" \
+              "request_blob_sha:$REQUEST_BLOB_SHA" \
+              "fork_run_id:$FORK_RUN_ID" \
+              "executor_repo:$GITHUB_REPOSITORY"; do
+              key="${pair%%:*}"
+              expected="${pair#*:}"
+              [[ "$(jq -er --arg key "$key" '.[$key]' <<< "$existing_claim")" == "$expected" ]]
+            done
+            attempts="$(jq -er '.attempt_count // 1' <<< "$existing_claim")"
+            created_at="$(jq -er '.created_at' <<< "$existing_claim")"
+          elif [[ "$claim_code" == "404" ]]; then
+            claim_sha=""
+            attempts=0
+            created_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            existing_claim='{}'
+          else
+            cat "$claim_response" >&2
+            rm -f "$claim_response"
+            echo "::error::Could not read durable executor claim (HTTP $claim_code)"
+            exit 1
+          fi
+          rm -f "$claim_response"
+
+          next_attempt=$((attempts + 1))
           claim_content="$(jq -n \
-            --arg id "$REQUEST_ID" \
-            --arg digest "$REQUEST_DIGEST" \
-            --arg request_blob "$REQUEST_BLOB_SHA" \
-            --arg fork_run "$FORK_RUN_ID" \
-            --arg executor_repo "$GITHUB_REPOSITORY" \
-            --arg executor_run "$GITHUB_RUN_ID" \
-            --arg executor_sha "$GITHUB_SHA" \
-            --arg claimed_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            '{status:"EXECUTOR_CLAIMED",request_id:$id,request_digest:$digest,request_blob_sha:$request_blob,fork_run_id:$fork_run,executor_repo:$executor_repo,executor_run_id:$executor_run,executor_sha:$executor_sha,claimed_at:$claimed_at}')"
+            --arg id "$REQUEST_ID" --arg digest "$REQUEST_DIGEST" \
+            --arg request_blob "$REQUEST_BLOB_SHA" --arg fork_run "$FORK_RUN_ID" \
+            --arg executor_repo "$GITHUB_REPOSITORY" --arg created "$created_at" \
+            --arg executor_run "$GITHUB_RUN_ID" --arg executor_sha "$GITHUB_SHA" \
+            --arg seen "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson attempts "$next_attempt" \
+            '{status:"EXECUTOR_CLAIMED",request_id:$id,request_digest:$digest,request_blob_sha:$request_blob,fork_run_id:$fork_run,executor_repo:$executor_repo,created_at:$created,attempt_count:$attempts,last_executor_run_id:$executor_run,last_executor_sha:$executor_sha,last_seen_at:$seen,ack_status:"pending"}')"
           claim_encoded="$(printf '%s' "$claim_content" | base64 --wrap=0)"
-          claim_body="$(jq -n --arg message "Claim executor request exactly once $REQUEST_ID" \
-            --arg content "$claim_encoded" '{message:$message,content:$content}')"
+          if [[ -n "$claim_sha" ]]; then
+            claim_body="$(jq -n --arg sha "$claim_sha" --arg content "$claim_encoded" \
+              --arg message "Resume executor idempotency claim $REQUEST_ID attempt $next_attempt" \
+              '{sha:$sha,content:$content,message:$message}')"
+          else
+            claim_body="$(jq -n --arg content "$claim_encoded" \
+              --arg message "Create executor idempotency claim $REQUEST_ID" \
+              '{content:$content,message:$message}')"
+          fi
           curl --fail-with-body --silent --show-error --request PUT "$claim_api" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $ACK_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -H "Content-Type: application/json" --data "$claim_body" >/dev/null
+          echo "Durable executor claim persisted; attempt=$next_attempt."
+
+          if [[ "$REQUEST_ID" == chaos-* && "$TEST_FAILPOINT" == "after_executor_claim" ]]; then
+            echo "::error::Intentional executor failpoint after durable claim, before ACK."
+            exit 97
+          fi
+
+          payload="$(jq -n \
+            --arg id "$REQUEST_ID" --arg blob "$REQUEST_BLOB_SHA" \
+            --arg digest "$REQUEST_DIGEST" --arg fork_run "$FORK_RUN_ID" \
+            --arg executor "$GITHUB_REPOSITORY" --arg executor_run "$GITHUB_RUN_ID" \
+            --arg executor_sha "$GITHUB_SHA" --arg failpoint "$TEST_FAILPOINT" \
+            '{event_type:"full_bridge_probe_ack",client_payload:{request_id:$id,request_blob_sha:$blob,request_digest:$digest,fork_run_id:$fork_run,executor_repo:$executor,executor_run_id:$executor_run,executor_sha:$executor_sha,test_failpoint:$failpoint}}')"
+          curl --fail-with-body --silent --show-error --request POST \
+            --url "https://api.github.com/repos/$FORK_REPO/dispatches" \
             --header "Accept: application/vnd.github+json" \
             --header "Authorization: Bearer $ACK_TOKEN" \
             --header "X-GitHub-Api-Version: 2022-11-28" \
-            --header "Content-Type: application/json" \
-            --data "$claim_body" >/dev/null
-          echo "Atomic executor claim created: $claim_path"
-
-          payload="$(jq -n \
-            --arg id "$REQUEST_ID" \
-            --arg blob "$REQUEST_BLOB_SHA" \
-            --arg digest "$REQUEST_DIGEST" \
-            --arg fork_run "$FORK_RUN_ID" \
-            --arg executor "$GITHUB_REPOSITORY" \
-            --arg executor_run "$GITHUB_RUN_ID" \
-            --arg executor_sha "$GITHUB_SHA" \
-            '{event_type:"full_bridge_probe_ack",client_payload:{request_id:$id,request_blob_sha:$blob,request_digest:$digest,fork_run_id:$fork_run,executor_repo:$executor,executor_run_id:$executor_run,executor_sha:$executor_sha}}')"
-          curl --fail-with-body --silent --show-error \
-            --request POST \
-            --url "https://api.github.com/repos/Enzo-2025/vacuum_leakage/dispatches" \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer ${ACK_TOKEN}" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
-            --header "Content-Type: application/json" \
-            --data "$payload"
-          echo "Synthetic full-bridge acknowledgement dispatched to fork."
+            --header "Content-Type: application/json" --data "$payload"
+          echo "Executor acknowledgement dispatched to fork."
