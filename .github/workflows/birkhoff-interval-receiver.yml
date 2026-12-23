@@ -15,8 +15,8 @@ concurrency:
 jobs:
   execute-private-source:
     if: >-
-      github.event.sender.login == 'ramonleviere-sketch' &&
-      github.event.client_payload.source_repo == 'henribori72-ctrl/vacuum_leakage' &&
+      github.event.sender.login == 'Enzo-2025' &&
+      github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
       github.event.client_payload.task_type == 'k0_period4_birkhoff_v1'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -35,9 +35,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$REQUEST_ID" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,79}$ ]]
-          [[ "$SOURCE_REPO" == "henribori72-ctrl/vacuum_leakage" ]]
+          [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$SOURCE_REF" == "validation/k0-period4-birkhoff-interval-20261223" ]]
-          [[ "$SOURCE_COMMIT_SHA" == "ed90747876d7089ec073e23311374f9dc372b408" ]]
+          [[ "$SOURCE_COMMIT_SHA" == "1b4847fed9cec39e90ba02771b6aa76f1177752d" ]]
           [[ "$REQUEST_BLOB_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$REQUEST_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$TASK_TYPE" == "k0_period4_birkhoff_v1" && "$TASK_N" == "0" ]]
@@ -45,7 +45,7 @@ jobs:
       - name: Check out exact private source commit
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          repository: henribori72-ctrl/vacuum_leakage
+          repository: Enzo-2025/vacuum_leakage
           ref: ${{ github.event.client_payload.source_commit_sha }}
           token: ${{ secrets.FORK_CONTENTS_TOKEN }}
           path: source
@@ -196,7 +196,7 @@ jobs:
           result_branch="executor-results/$REQUEST_ID"
           publish="$RUNNER_TEMP/private-result"
           if git ls-remote --exit-code \
-            "https://x-access-token:$FORK_CONTENTS_TOKEN@github.com/henribori72-ctrl/vacuum_leakage.git" \
+            "https://x-access-token:$FORK_CONTENTS_TOKEN@github.com/Enzo-2025/vacuum_leakage.git" \
             "refs/heads/$result_branch" >/dev/null 2>&1; then
             echo "::error::A result branch already exists for this request; refusing to overwrite it."
             exit 1
@@ -210,7 +210,7 @@ jobs:
           git -C "$publish" add response.json certificate.json summary.txt run.log exit-code.txt SHA256SUMS
           git -C "$publish" commit -m "Stage private Birkhoff result $REQUEST_ID"
           git -C "$publish" remote add origin \
-            "https://x-access-token:$FORK_CONTENTS_TOKEN@github.com/henribori72-ctrl/vacuum_leakage.git"
+            "https://x-access-token:$FORK_CONTENTS_TOKEN@github.com/Enzo-2025/vacuum_leakage.git"
           git -C "$publish" push origin "HEAD:refs/heads/$result_branch"
 
       - name: Notify the private fork that the result is ready
@@ -228,7 +228,7 @@ jobs:
             --arg source_sha "$SOURCE_COMMIT_SHA" \
             '{event_type:"executor_result_ready",client_payload:{request_id:$id,task_type:$task,result_branch:$branch,executor_run_id:$run,request_blob_sha:$blob,source_commit_sha:$source_sha}}')"
           curl --fail-with-body --silent --show-error -X POST \
-            "https://api.github.com/repos/henribori72-ctrl/vacuum_leakage/dispatches" \
+            "https://api.github.com/repos/Enzo-2025/vacuum_leakage/dispatches" \
             -H "Authorization: Bearer $FORK_CONTENTS_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "Content-Type: application/json" \
