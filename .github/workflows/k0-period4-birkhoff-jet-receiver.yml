@@ -213,15 +213,6 @@ jobs:
           (root/"SHA256SUMS.txt").write_text("".join(f"{sha(p)}  {p.name}\n" for p in files))
           PY
 
-      - name: Upload scientific result package
-        if: always() && steps.claim.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: k0-period4-birkhoff-jet-${{ github.run_id }}
-          path: ${{ runner.temp }}/k0-period4-birkhoff-jet/
-          if-no-files-found: error
-          retention-days: 90
-
       - name: Publish result to private fork branch
         if: always() && steps.claim.outcome == 'success'
         shell: bash
