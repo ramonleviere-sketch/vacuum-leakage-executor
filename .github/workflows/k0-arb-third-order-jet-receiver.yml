@@ -39,7 +39,14 @@ jobs:
           [[ "$SOURCE_REF" == "audit/k0-period4-reversible-shooting" ]]
           [[ "$TASK_TYPE" == "k0_period4_arb_third_jet_v1" ]]
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
-          : "$FORK_CONTENTS_TOKEN"
+          [[ -n "$FORK_CONTENTS_TOKEN" ]]
+          expected_digest="$(printf '%s\n%s\n%s\n%s' "$REQUEST_ID" "$TASK_TYPE" "$SOURCE_SHA" "$SOURCE_REF" | sha256sum | awk '{print $1}')"
+          [[ "$expected_digest" == "$REQUEST_DIGEST" ]]
+          remote="https://x-access-token:$FORK_CONTENTS_TOKEN@github.com/Enzo-2025/vacuum_leakage.git"
+          if git ls-remote --exit-code "$remote" "refs/heads/scientific-results/$REQUEST_ID" >/dev/null 2>&1; then
+            echo "::error::This request already has a result branch; refusing duplicate execution."
+            exit 1
+          fi
 
       - name: Check out exact private source revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
