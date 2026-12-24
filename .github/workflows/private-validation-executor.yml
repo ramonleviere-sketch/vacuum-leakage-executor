@@ -91,14 +91,17 @@ jobs:
               if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
               mkdir -p "$report/k0-audit"
               if [[ "$TASK_TYPE" == "k0_period4_birkhoff_audit_v1" ]]; then
+                mkdir -p "$report/k0-audit/birkhoff"
                 if ((rc==0)); then step "Birkhoff jet campaign" bash -c 'uv run python research/audits/scripts/k0_period4_birkhoff_jet.py --orbit-reference research/audits/reports/LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json --output-dir "$1"' _ "$report/k0-audit/birkhoff" || rc=$?; fi
                 if ((rc==0)); then step "Birkhoff focused tests" uv run python -m pytest -q validation/python/tests/test_k0_period4_birkhoff_jet.py || rc=$?; fi
                 cp research/audits/scripts/k0_period4_birkhoff_jet.py research/audits/reports/LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json validation/python/tests/test_k0_period4_birkhoff_jet.py "$report/k0-audit/" 2>/dev/null || true
               elif [[ "$TASK_TYPE" == "k0_period4_orbit_audit_v1" ]]; then
+                mkdir -p "$report/k0-audit/orbit"
                 if ((rc==0)); then step "Period-four orbit campaign" bash -c 'uv run python research/audits/scripts/k0_period4_orbit.py --output-dir "$1"' _ "$report/k0-audit/orbit" || rc=$?; fi
                 if ((rc==0)); then step "Orbit focused tests" uv run python -m pytest -q validation/python/tests/test_k0_period4_orbit.py || rc=$?; fi
                 cp research/audits/scripts/k0_period4_orbit.py validation/python/tests/test_k0_period4_orbit.py "$report/k0-audit/" 2>/dev/null || true
               else
+                mkdir -p "$report/k0-audit/twist"
                 if ((rc==0)); then step "Local twist campaign" bash -c 'uv run python research/audits/scripts/k0_period4_twist.py --orbit-reference research/audits/reports/LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json --output-dir "$1"' _ "$report/k0-audit/twist" || rc=$?; fi
                 if ((rc==0)); then step "Twist focused tests" uv run python -m pytest -q validation/python/tests/test_k0_period4_twist.py || rc=$?; fi
                 cp research/audits/scripts/k0_period4_twist.py research/audits/reports/LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json validation/python/tests/test_k0_period4_twist.py "$report/k0-audit/" 2>/dev/null || true
