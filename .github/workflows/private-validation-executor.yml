@@ -16,7 +16,7 @@ jobs:
   validate:
     if: >-
       github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
-      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1"]'), github.event.client_payload.task_type)
+      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1"]'), github.event.client_payload.task_type)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -36,7 +36,7 @@ jobs:
           [[ "$REQUEST_ID" =~ ^validation-[0-9]+$ ]]
           [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1)$ ]]
+          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1)$ ]]
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           [[ -n "$SOURCE_REF" && "$SOURCE_REF" != *".."* ]]
           [[ -n "$FORK_TOKEN" ]]
@@ -86,6 +86,37 @@ jobs:
           step() { label="$1"; shift; echo "=== $label ===" >> "$log"; "$@" >> "$log" 2>&1; }
           cd source
           case "$TASK_TYPE" in
+            k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1)
+              step "Install CPython" uv python install 3.13.18 || rc=$?
+              if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
+              mkdir -p "$report/k0-audit"
+              if [[ "$TASK_TYPE" == "k0_period4_birkhoff_audit_v1" ]]; then
+                if ((rc==0)); then step "Birkhoff jet campaign" bash -c 'uv run python research/audits/scripts/k0_period4_birkhoff_jet.py --orbit-reference research/audits/reports/LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json --output-dir "$1"' _ "$report/k0-audit/birkhoff" || rc=$?; fi
+                if ((rc==0)); then step "Birkhoff focused tests" uv run python -m pytest -q validation/python/tests/test_k0_period4_birkhoff_jet.py || rc=$?; fi
+                cp research/audits/scripts/k0_period4_birkhoff_jet.py research/audits/reports/LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json validation/python/tests/test_k0_period4_birkhoff_jet.py "$report/k0-audit/" 2>/dev/null || true
+              elif [[ "$TASK_TYPE" == "k0_period4_orbit_audit_v1" ]]; then
+                if ((rc==0)); then step "Period-four orbit campaign" bash -c 'uv run python research/audits/scripts/k0_period4_orbit.py --output-dir "$1"' _ "$report/k0-audit/orbit" || rc=$?; fi
+                if ((rc==0)); then step "Orbit focused tests" uv run python -m pytest -q validation/python/tests/test_k0_period4_orbit.py || rc=$?; fi
+                cp research/audits/scripts/k0_period4_orbit.py validation/python/tests/test_k0_period4_orbit.py "$report/k0-audit/" 2>/dev/null || true
+              else
+                if ((rc==0)); then step "Local twist campaign" bash -c 'uv run python research/audits/scripts/k0_period4_twist.py --orbit-reference research/audits/reports/LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json --output-dir "$1"' _ "$report/k0-audit/twist" || rc=$?; fi
+                if ((rc==0)); then step "Twist focused tests" uv run python -m pytest -q validation/python/tests/test_k0_period4_twist.py || rc=$?; fi
+                cp research/audits/scripts/k0_period4_twist.py research/audits/reports/LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json validation/python/tests/test_k0_period4_twist.py "$report/k0-audit/" 2>/dev/null || true
+              fi
+              cp -a "$report/k0-audit/." "$report/" 2>/dev/null || true
+              ;;
+            k0_review_sweep_v1)
+              cp research/benchmarks/LNR-K0-REVIEW-001/cheb.cpp "$RUNNER_TEMP/prog.cpp"
+              step "Compile K0 review executable" g++ -O3 -march=native -ffast-math -std=gnu++17 "$RUNNER_TEMP/prog.cpp" -o "$RUNNER_TEMP/prog" || rc=$?
+              mkdir -p "$report/k0-review"
+              if ((rc==0)); then step "Run lambda 0.0012 N=24269 S=20000" "$RUNNER_TEMP/prog" 24269 0.0012 20 20000 -1 || rc=$?; fi
+              if ((rc==0)); then step "Run lambda 0.0012 N=24269 S=40000" "$RUNNER_TEMP/prog" 24269 0.0012 20 40000 -1 || rc=$?; fi
+              if ((rc==0)); then step "Run lambda 0.0012 N=28000 S=20000" "$RUNNER_TEMP/prog" 28000 0.0012 20 20000 -1 || rc=$?; fi
+              if ((rc==0)); then step "Run lambda 0.0010 N=24269 S=20000" "$RUNNER_TEMP/prog" 24269 0.0010 20 20000 -1 || rc=$?; fi
+              if ((rc==0)); then step "Run lambda 0.0014 N=19176 S=20000" "$RUNNER_TEMP/prog" 19176 0.0014 20 20000 -1 || rc=$?; fi
+              cp research/benchmarks/LNR-K0-REVIEW-001/cheb.cpp "$report/k0-review/" 2>/dev/null || true
+              cp "$RUNNER_TEMP/prog.cpp" "$report/k0-review/" 2>/dev/null || true
+              ;;
             python_validation_v1)
               step "Install CPython" uv python install 3.13.18 || rc=$?
               if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
