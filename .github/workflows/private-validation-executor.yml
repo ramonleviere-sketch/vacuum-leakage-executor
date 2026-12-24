@@ -16,7 +16,7 @@ jobs:
   validate:
     if: >-
       github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
-      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1","k0_companion_structured_sensitivity_audit_v1"]'), github.event.client_payload.task_type)
+      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1","k0_companion_structured_sensitivity_audit_v1","k0_companion_full_adjoint_audit_v1"]'), github.event.client_payload.task_type)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -36,7 +36,7 @@ jobs:
           [[ "$REQUEST_ID" =~ ^validation-[0-9]+$ ]]
           [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1|k0_husimi_radial_tail_audit_v1|k0_companion_ritz_vector_audit_v1|k0_companion_cap_stability_audit_v1|k0_companion_structured_sensitivity_audit_v1)$ ]]
+          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1|k0_husimi_radial_tail_audit_v1|k0_companion_ritz_vector_audit_v1|k0_companion_cap_stability_audit_v1|k0_companion_structured_sensitivity_audit_v1|k0_companion_full_adjoint_audit_v1)$ ]]
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           [[ -n "$SOURCE_REF" && "$SOURCE_REF" != *".."* ]]
           [[ -n "$FORK_TOKEN" ]]
@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned uv and CPython
-        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1","k0_companion_structured_sensitivity_audit_v1"]'), env.TASK_TYPE)
+        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1","k0_companion_structured_sensitivity_audit_v1","k0_companion_full_adjoint_audit_v1"]'), env.TASK_TYPE)
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: "0.13.14"
@@ -240,6 +240,19 @@ jobs:
               fi
               mkdir -p "$report/k0-companion-structured-sensitivity/source"
               cp research/audits/scripts/k0_companion_structured_sensitivity_audit.py research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp research/benchmarks/LNR-K0-RESONANCE-001/SHA256SUMS.txt research/audits/LNR-K0-COMPANION-STRUCTURED-SENSITIVITY-2026-12-24.md "$report/k0-companion-structured-sensitivity/source/" 2>/dev/null || true
+              ;;
+            k0_companion_full_adjoint_audit_v1)
+              step "Install CPython" uv python install 3.13.18 || rc=$?
+              if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
+              if ((rc==0)); then
+                mkdir -p "$report/k0-companion-full-adjoint"
+                step "Build exact discrete adjoint; test inner-product identity; compute full left Ritz vector" uv run python research/audits/scripts/k0_companion_full_adjoint_audit.py --source research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp --manifest research/benchmarks/LNR-K0-RESONANCE-001/SHA256SUMS.txt --output-dir "$report/k0-companion-full-adjoint" || rc=$?
+              fi
+              if ((rc==0)); then
+                step "Verify full-adjoint result schema and numerical checks" python3 -c 'import json,sys; from pathlib import Path; p=Path(sys.argv[1])/"k0-companion-full-adjoint-results.json"; d=json.loads(p.read_text()); assert d["analysis_type"]=="k0_companion_exact_discrete_adjoint_and_full_left_right_sensitivity"; assert d["status"]=="COMPUTATION_COMPLETE"; assert set(d["left_eigenvectors"])=={"60","100"}; assert set(d["full_left_right_structured_derivatives"])=={"0.05","0.1"}; assert len(d["adjoint_identity_tests"])==4; assert all("full_adjoint_relative_residual" in x for x in d["left_eigenvectors"].values()); print("Adjoint identity max defect:",d["maximum_adjoint_identity_relative_defect"]); print("Left vector fidelity m=60/100:",d["left_vector_m60_m100_phase_invariant_fidelity"]); print("Full-map condition number:",d["full_map_eigenvalue_condition_number_2"]); print("Derivative comparisons:",d["derivative_comparisons"]); print("Pre-registered checks:",d["checks"])' "$report/k0-companion-full-adjoint" || rc=$?
+              fi
+              mkdir -p "$report/k0-companion-full-adjoint/source"
+              cp research/audits/scripts/k0_companion_full_adjoint_audit.py research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp research/benchmarks/LNR-K0-RESONANCE-001/SHA256SUMS.txt research/audits/LNR-K0-COMPANION-FULL-ADJOINT-2026-12-24.md "$report/k0-companion-full-adjoint/source/" 2>/dev/null || true
               ;;
             julia_validation_v1)
               step "Manifest exists" test -f validation/julia/Manifest.toml || rc=$?
