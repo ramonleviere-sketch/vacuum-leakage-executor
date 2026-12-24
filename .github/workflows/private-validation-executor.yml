@@ -183,23 +183,7 @@ jobs:
                 step "K0 Husimi open-map probe campaign" uv run python research/audits/scripts/k0_husimi_angular_probe.py --source research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp --output-dir "$report/k0-husimi" || rc=$?
               fi
               if ((rc==0)); then
-                python3 - "$report/k0-husimi" >> "$log" 2>&1 <<'PY' || rc=$?
-import hashlib, json, sys
-from pathlib import Path
-root = Path(sys.argv[1])
-data = json.loads((root / "k0-husimi-angular-probe-results.json").read_text())
-assert len(data["probe_results"]) == 48, len(data["probe_results"])
-assert len(data["convergence_decisions"]) == 24, len(data["convergence_decisions"])
-assert data["global_status"] in {"PASS", "FAIL", "INCONCLUSIVE"}
-for batch in data["batch_file_checksums"]:
-    for name_key, hash_key in (("input_file", "input_sha256"), ("output_file", "output_sha256")):
-        file_path = root / batch[name_key]
-        assert file_path.is_file(), file_path
-        digest = hashlib.sha256(file_path.read_bytes()).hexdigest()
-        assert digest == batch[hash_key], (file_path.name, digest, batch[hash_key])
-print("Report schema and six input/output SHA-256 pairs PASS")
-print("Scientific classification:", data["global_status"])
-PY
+                step "Verify K0 Husimi report and batch hashes" python3 -c 'import hashlib,json,sys; from pathlib import Path; root=Path(sys.argv[1]); data=json.loads((root/"k0-husimi-angular-probe-results.json").read_text()); assert len(data["probe_results"])==48; assert len(data["convergence_decisions"])==24; assert data["global_status"] in {"PASS","FAIL","INCONCLUSIVE"}; pairs=[(b[k],b[h]) for b in data["batch_file_checksums"] for k,h in [("input_file","input_sha256"),("output_file","output_sha256")]]; assert len(pairs)==12; assert all((root/name).is_file() and hashlib.sha256((root/name).read_bytes()).hexdigest()==expected for name,expected in pairs); print("Report schema and twelve input/output SHA-256 checks PASS"); print("Scientific classification:",data["global_status"])' "$report/k0-husimi" || rc=$?
               fi
               mkdir -p "$report/k0-husimi/source"
               cp research/audits/scripts/k0_husimi_angular_probe.py research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp research/audits/LNR-K0-HUSIMI-ANGULAR-CONVENTION-2026-12-24.md "$report/k0-husimi/source/" 2>/dev/null || true
