@@ -16,7 +16,7 @@ jobs:
   validate:
     if: >-
       github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
-      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1"]'), github.event.client_payload.task_type)
+      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1"]'), github.event.client_payload.task_type)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -36,7 +36,7 @@ jobs:
           [[ "$REQUEST_ID" =~ ^validation-[0-9]+$ ]]
           [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1)$ ]]
+          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1)$ ]]
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           [[ -n "$SOURCE_REF" && "$SOURCE_REF" != *".."* ]]
           [[ -n "$FORK_TOKEN" ]]
@@ -107,6 +107,15 @@ jobs:
                 cp research/audits/scripts/k0_period4_twist.py research/audits/reports/LNR_K0_PERIOD4_ORBIT_REFERENCE_2026-12-16.json validation/python/tests/test_k0_period4_twist.py "$report/k0-audit/" 2>/dev/null || true
               fi
               cp -a "$report/k0-audit/." "$report/" 2>/dev/null || true
+              ;;
+            lean_formalization_v1)
+              step "Lean 4.15.0 and Mathlib build" docker run --rm -v "$PWD/Formalization:/workspace" -w /workspace leanprover/lean4:v4.15.0 bash -lc 'test "$(cat lean-toolchain)" = "leanprover/lean4:v4.15.0" && lean --version && lake --version && lake exe cache get && lake build' || rc=$?
+              ;;
+            k0_review_postprocess_v1)
+              step "Recompute K0 review post-processing" python3 research/benchmarks/LNR-K0-REVIEW-001/analyze20.py || rc=$?
+              if ((rc==0)); then step "Verify deterministic outputs" git diff --exit-code -- research/benchmarks/LNR-K0-REVIEW-001/results/runs20.txt research/benchmarks/LNR-K0-REVIEW-001/results/verdict20.txt research/benchmarks/LNR-K0-REVIEW-001/results/SHA256SUMS20.txt || rc=$?; fi
+              mkdir -p "$report/k0-review-postprocess"
+              cp research/benchmarks/LNR-K0-REVIEW-001/results/runs20.txt research/benchmarks/LNR-K0-REVIEW-001/results/verdict20.txt research/benchmarks/LNR-K0-REVIEW-001/results/SHA256SUMS20.txt "$report/k0-review-postprocess/" 2>/dev/null || true
               ;;
             k0_review_sweep_v1)
               cp research/benchmarks/LNR-K0-REVIEW-001/cheb.cpp "$RUNNER_TEMP/prog.cpp"
