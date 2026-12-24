@@ -16,7 +16,7 @@ jobs:
   validate:
     if: >-
       github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
-      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1"]'), github.event.client_payload.task_type)
+      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1"]'), github.event.client_payload.task_type)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -36,7 +36,7 @@ jobs:
           [[ "$REQUEST_ID" =~ ^validation-[0-9]+$ ]]
           [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1|k0_husimi_radial_tail_audit_v1)$ ]]
+          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1|k0_husimi_radial_tail_audit_v1|k0_companion_ritz_vector_audit_v1)$ ]]
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           [[ -n "$SOURCE_REF" && "$SOURCE_REF" != *".."* ]]
           [[ -n "$FORK_TOKEN" ]]
@@ -201,6 +201,19 @@ jobs:
               mkdir -p "$report/k0-husimi-radial-tail/source"
               cp research/audits/scripts/k0_husimi_radial_tail_audit.py "$report/k0-husimi-radial-tail/source/" 2>/dev/null || true
               cp -a research/audits/data/k0-husimi-angular-archive-51571195932 "$report/k0-husimi-radial-tail/source/archive" 2>/dev/null || true
+              ;;
+            k0_companion_ritz_vector_audit_v1)
+              step "Install CPython" uv python install 3.13.18 || rc=$?
+              if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
+              if ((rc==0)); then
+                mkdir -p "$report/k0-companion-ritz"
+                step "Reconstruct m=60 and m=100 Ritz vectors; apply full period map" uv run python research/audits/scripts/k0_companion_ritz_vector_husimi_audit.py --source research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp --output-dir "$report/k0-companion-ritz" || rc=$?
+              fi
+              if ((rc==0)); then
+                step "Verify Ritz-vector audit package" python3 -c 'import json,math,sys; from pathlib import Path; root=Path(sys.argv[1]); d=json.loads((root/"k0-companion-ritz-vector-husimi-results.json").read_text()); assert d["analysis_type"]=="k0_companion_ritz_vector_convergence_and_full_support_husimi"; assert set(d["states"])=={"m60_vacuum","m60_companion","m100_vacuum","m100_companion"}; assert d["computational_status"] in {"PASS","INCONCLUSIVE"}; assert d["vector_convergence_status"] in {"PASS","NOT_ESTABLISHED"}; assert d["H1_satellite_localization_status_at_lambda_0p0012"] in {"CONFIRMED","NOT_CONFIRMED","INCONCLUSIVE_VECTOR_OR_QUADRATURE"}; assert len(d["satellite_control_disk_masses"])==4; print("Ritz-vector audit schema and result classification verified"); print("Vector convergence:",d["vector_convergence_status"],"H1:",d["H1_satellite_localization_status_at_lambda_0p0012"])' "$report/k0-companion-ritz" || rc=$?
+              fi
+              mkdir -p "$report/k0-companion-ritz/source"
+              cp research/audits/scripts/k0_companion_ritz_vector_husimi_audit.py research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp research/benchmarks/LNR-K0-RESONANCE-001/SHA256SUMS.txt "$report/k0-companion-ritz/source/" 2>/dev/null || true
               ;;
             julia_validation_v1)
               step "Manifest exists" test -f validation/julia/Manifest.toml || rc=$?
