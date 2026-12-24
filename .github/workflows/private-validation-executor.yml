@@ -16,7 +16,7 @@ jobs:
   validate:
     if: >-
       github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
-      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1"]'), github.event.client_payload.task_type)
+      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1"]'), github.event.client_payload.task_type)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -36,7 +36,7 @@ jobs:
           [[ "$REQUEST_ID" =~ ^validation-[0-9]+$ ]]
           [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1|k0_husimi_radial_tail_audit_v1|k0_companion_ritz_vector_audit_v1)$ ]]
+          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1|k0_husimi_radial_tail_audit_v1|k0_companion_ritz_vector_audit_v1|k0_companion_cap_stability_audit_v1)$ ]]
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           [[ -n "$SOURCE_REF" && "$SOURCE_REF" != *".."* ]]
           [[ -n "$FORK_TOKEN" ]]
@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned uv and CPython
-        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1"]'), env.TASK_TYPE)
+        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1"]'), env.TASK_TYPE)
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: "0.13.14"
@@ -214,6 +214,19 @@ jobs:
               fi
               mkdir -p "$report/k0-companion-ritz/source"
               cp research/audits/scripts/k0_companion_ritz_vector_husimi_audit.py research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp research/benchmarks/LNR-K0-RESONANCE-001/SHA256SUMS.txt "$report/k0-companion-ritz/source/" 2>/dev/null || true
+              ;;
+            k0_companion_cap_stability_audit_v1)
+              step "Install CPython" uv python install 3.13.18 || rc=$?
+              if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
+              if ((rc==0)); then
+                mkdir -p "$report/k0-companion-cap-stability"
+                step "Reconstruct companion across CAP/cutoff/time-step variants" uv run python research/audits/scripts/k0_companion_cap_stability_audit.py --source research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp --output-dir "$report/k0-companion-cap-stability" || rc=$?
+              fi
+              if ((rc==0)); then
+                step "Verify CAP stability package" python3 -c 'import json,sys; from pathlib import Path; p=Path(sys.argv[1])/"k0-companion-cap-stability-results.json"; d=json.loads(p.read_text()); assert d["analysis_type"]=="k0_companion_CAP_cutoff_time_step_stability_audit"; assert len(d["parameter_variants"])==8; assert d["overall_status"] in {"PASS","INCONCLUSIVE"}; assert d["baseline"]["parameters"]["Fock_dimension"]==1501; assert all("candidate" in x["full_map_checks"] for x in d["parameter_variants"].values()); assert all("satellite_control_ratio" in x["satellite_control_Husimi"] for x in d["parameter_variants"].values()); print("Eight CAP/cutoff/time-step variants and numerical result schema verified"); print("Stable variants:",d["summary"]["stable_nonbaseline_variants"]); print("Cutoff plateau:",d["summary"]["outer_cutoff_plateau_pass"],"CAP-strength plateau:",d["summary"]["CAP_strength_plateau_pass"])' "$report/k0-companion-cap-stability" || rc=$?
+              fi
+              mkdir -p "$report/k0-companion-cap-stability/source"
+              cp research/audits/scripts/k0_companion_cap_stability_audit.py research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp research/benchmarks/LNR-K0-RESONANCE-001/SHA256SUMS.txt research/audits/LNR-K0-COMPANION-CAP-STABILITY-AUDIT-2026-12-24.md "$report/k0-companion-cap-stability/source/" 2>/dev/null || true
               ;;
             julia_validation_v1)
               step "Manifest exists" test -f validation/julia/Manifest.toml || rc=$?
