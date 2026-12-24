@@ -16,7 +16,7 @@ jobs:
   validate:
     if: >-
       github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
-      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1"]'), github.event.client_payload.task_type)
+      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1","k0_companion_structured_sensitivity_audit_v1"]'), github.event.client_payload.task_type)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -36,7 +36,7 @@ jobs:
           [[ "$REQUEST_ID" =~ ^validation-[0-9]+$ ]]
           [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1|k0_husimi_radial_tail_audit_v1|k0_companion_ritz_vector_audit_v1|k0_companion_cap_stability_audit_v1)$ ]]
+          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1|k0_husimi_radial_tail_audit_v1|k0_companion_ritz_vector_audit_v1|k0_companion_cap_stability_audit_v1|k0_companion_structured_sensitivity_audit_v1)$ ]]
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           [[ -n "$SOURCE_REF" && "$SOURCE_REF" != *".."* ]]
           [[ -n "$FORK_TOKEN" ]]
@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned uv and CPython
-        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1"]'), env.TASK_TYPE)
+        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1","k0_companion_structured_sensitivity_audit_v1"]'), env.TASK_TYPE)
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: "0.13.14"
@@ -227,6 +227,19 @@ jobs:
               fi
               mkdir -p "$report/k0-companion-cap-stability/source"
               cp research/audits/scripts/k0_companion_cap_stability_audit.py research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp research/benchmarks/LNR-K0-RESONANCE-001/SHA256SUMS.txt research/audits/LNR-K0-COMPANION-CAP-STABILITY-AUDIT-2026-12-24.md "$report/k0-companion-cap-stability/source/" 2>/dev/null || true
+              ;;
+            k0_companion_structured_sensitivity_audit_v1)
+              step "Install CPython" uv python install 3.13.18 || rc=$?
+              if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
+              if ((rc==0)); then
+                mkdir -p "$report/k0-companion-structured-sensitivity"
+                step "Compute left/right projected conditioning and structured CAP derivative" uv run python research/audits/scripts/k0_companion_structured_sensitivity_audit.py --source research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp --output-dir "$report/k0-companion-structured-sensitivity" || rc=$?
+              fi
+              if ((rc==0)); then
+                step "Verify structured sensitivity package" python3 -c 'import json,sys; from pathlib import Path; p=Path(sys.argv[1])/"k0-companion-structured-sensitivity-results.json"; d=json.loads(p.read_text()); assert d["analysis_type"]=="k0_companion_local_structured_CAP_sensitivity"; assert set(d["variants"])=={"W_minus","baseline","W_plus"}; assert d["status"]=="COMPUTATION_COMPLETE"; c=d["projected_left_right_conditioning"]; assert c["projected_eigenvalue_condition_number_2"]>=1; assert 0<c["phase_rigidity"]<=1; s=d["structured_eigenvalue_sensitivity"]; assert all(abs(x)<float("inf") for x in [s["projected_dGamma_dW0"],s["direct_Arnoldi_central_dGamma_dW0"],s["relative_derivative_mismatch"]]); assert d["checks"]["all_full_map_candidate_residuals_below_1e-6"]; print("Projected left/right conditioning and structured derivative verified"); print("Phase rigidity:",c["phase_rigidity"],"condition:",c["projected_eigenvalue_condition_number_2"]); print("Derivative mismatch:",s["relative_derivative_mismatch"])' "$report/k0-companion-structured-sensitivity" || rc=$?
+              fi
+              mkdir -p "$report/k0-companion-structured-sensitivity/source"
+              cp research/audits/scripts/k0_companion_structured_sensitivity_audit.py research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp research/benchmarks/LNR-K0-RESONANCE-001/SHA256SUMS.txt research/audits/LNR-K0-COMPANION-STRUCTURED-SENSITIVITY-2026-12-24.md "$report/k0-companion-structured-sensitivity/source/" 2>/dev/null || true
               ;;
             julia_validation_v1)
               step "Manifest exists" test -f validation/julia/Manifest.toml || rc=$?
