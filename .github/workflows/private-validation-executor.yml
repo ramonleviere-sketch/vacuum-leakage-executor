@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned uv and CPython
-        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1"]'), env.TASK_TYPE)
+        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1"]'), env.TASK_TYPE)
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: "0.13.14"
