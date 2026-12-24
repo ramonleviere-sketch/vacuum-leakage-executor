@@ -1,0 +1,46 @@
+name: Replay private result notification validation-51577692020
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/replay-existing-result-51577692020.yml
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out existing private result branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Enzo-2025/vacuum_leakage
+          ref: scientific-results/validation-51577692020
+          token: ${{ secrets.FORK_CONTENTS_TOKEN }}
+          path: result
+          persist-credentials: false
+
+      - name: Verify archived result and replay notification to private fork
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${TOKEN:?Missing FORK_CONTENTS_TOKEN}"
+          cd result
+          sha256sum --check SHA256SUMS.txt
+          jq -e \
+            '.request_id=="validation-51577692020" and .task_type=="k0_husimi_radial_tail_audit_v1" and .result_status=="PASS" and .executor_repo=="ramonleviere-sketch/vacuum-leakage-executor"' \
+            response.json >/dev/null
+          payload="$(jq -n --slurpfile r response.json \
+            '{event_type:"scientific_result_ready",client_payload:{request_id:$r[0].request_id,request_digest:$r[0].request_digest,source_repo:$r[0].source_repo,source_commit_sha:$r[0].source_commit_sha,task_type:$r[0].task_type,result_branch:("scientific-results/"+$r[0].request_id),result_status:$r[0].result_status,executor_repo:$r[0].executor_repo,executor_run_id:$r[0].executor_run_id}}')"
+          curl --fail-with-body --silent --show-error --request POST \
+            --url "https://api.github.com/repos/Enzo-2025/vacuum_leakage/dispatches" \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $TOKEN" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --header "Content-Type: application/json" --data "$payload"
+          echo "Existing private scientific result notification replayed; no computation repeated."
