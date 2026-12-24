@@ -1,0 +1,207 @@
+name: Private scientific validation executor
+run-name: Private validation ${{ github.event.client_payload.task_type }} / ${{ github.event.client_payload.request_id }}
+
+on:
+  repository_dispatch:
+    types: [private_validation_request]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-validation-${{ github.event.client_payload.request_id }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: >-
+      github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
+      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1"]'), github.event.client_payload.task_type)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      REQUEST_ID: ${{ github.event.client_payload.request_id }}
+      SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
+      SOURCE_SHA: ${{ github.event.client_payload.source_commit_sha }}
+      SOURCE_REF: ${{ github.event.client_payload.source_ref }}
+      TASK_TYPE: ${{ github.event.client_payload.task_type }}
+      REQUEST_DIGEST: ${{ github.event.client_payload.request_digest }}
+    steps:
+      - name: Validate request and reject replay
+        shell: bash
+        env:
+          FORK_TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_ID" =~ ^validation-[0-9]+$ ]]
+          [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1)$ ]]
+          [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          [[ -n "$SOURCE_REF" && "$SOURCE_REF" != *".."* ]]
+          [[ -n "$FORK_TOKEN" ]]
+          expected="$(printf '%s\n%s\n%s\n%s' "$REQUEST_ID" "$TASK_TYPE" "$SOURCE_SHA" "$SOURCE_REF" | sha256sum | awk '{print $1}')"
+          [[ "$expected" == "$REQUEST_DIGEST" ]]
+          remote="https://x-access-token:$FORK_TOKEN@github.com/Enzo-2025/vacuum_leakage.git"
+          if git ls-remote --exit-code "$remote" "refs/heads/scientific-results/$REQUEST_ID" >/dev/null 2>&1; then
+            echo "::error::Duplicate request; result branch already exists."
+            exit 1
+          fi
+
+      - name: Check out exact private source revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Enzo-2025/vacuum_leakage
+          ref: ${{ github.event.client_payload.source_commit_sha }}
+          token: ${{ secrets.FORK_CONTENTS_TOKEN }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install pinned uv and CPython
+        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1"]'), env.TASK_TYPE)
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: "0.13.14"
+          enable-cache: true
+          cache-dependency-glob: |
+            source/pyproject.toml
+            source/uv.lock
+
+      - name: Install pinned Julia
+        if: env.TASK_TYPE == 'julia_validation_v1'
+        uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687
+        with:
+          version: "1.10.14"
+
+      - name: Execute validation on public executor
+        id: validation
+        shell: bash
+        run: |
+          set -uo pipefail
+          report="$RUNNER_TEMP/private-validation"
+          mkdir -p "$report"
+          log="$report/validation.log"
+          rc=0
+          step() { label="$1"; shift; echo "=== $label ===" >> "$log"; "$@" >> "$log" 2>&1; }
+          cd source
+          case "$TASK_TYPE" in
+            python_validation_v1)
+              step "Install CPython" uv python install 3.13.18 || rc=$?
+              if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
+              if ((rc==0)); then step "Runtime and dependency pins" uv run python -c 'import importlib.metadata as m,sys,numpy,scipy,matplotlib; assert sys.version_info[:3]==(3,13,18); expected={"numpy":"2.5.5","scipy":"1.18.1","matplotlib":"3.11.2","pytest":"9.2.0"}; assert all(m.version(k)==v for k,v in expected.items()); print(sys.version); print(expected)' || rc=$?; fi
+              if ((rc==0)); then step "Compile source" uv run python -m compileall -q research/source/LNR028/src research/source/LNR029/src research/source/LNR030 || rc=$?; fi
+              if ((rc==0)); then step "Devcontainer checks" bash -c 'python -m json.tool .devcontainer/devcontainer.json >/dev/null && bash -n .devcontainer/setup-python.sh .devcontainer/setup-lean.sh' || rc=$?; fi
+              if ((rc==0)); then step "Python tests" uv run python -m pytest -q validation/python/tests || rc=$?; fi
+              if ((rc==0)); then step "Taylor recurrence tests" uv run python research/LNR_031_P5B_pilot/validation/test_lnr036_taylor_recurrences.py || rc=$?; fi
+              if ((rc==0)); then step "Arb spectral and Picard audit" bash -c 'set -o pipefail; uv run python research/LNR_031_P5B_pilot/validation/lnr036_arb_spectral_check.py --audit-log lnr036-picard-steps.jsonl 2>&1 | tee lnr036-arb-independent.log; uv run python research/LNR_031_P5B_pilot/validation/test_audit_lnr036_picard_log.py; uv run python research/LNR_031_P5B_pilot/validation/audit_lnr036_picard_log.py lnr036-picard-steps.jsonl; uv run --with mpmath==1.3.0 python research/LNR_031_P5B_pilot/validation/cross_check_lnr036_picard_mpmath.py lnr036-picard-steps.jsonl; uv run python research/LNR_031_P5B_pilot/validation/audit_lnr036_picard_width_serialization.py lnr036-picard-steps.jsonl --output-json lnr036-width-serialization-audit.json' || rc=$?; fi
+              if ((rc==0)); then step "Arb certificate assertions" bash -c 'grep -Fq "python-flint 0.9.0 prec 640 order 30 steps 1600" lnr036-arb-independent.log && grep -Fq "strict inclusion = True" lnr036-arb-independent.log && grep -Fq "contraction = True" lnr036-arb-independent.log && grep -Fq "Jacobian nonsingular = True" lnr036-arb-independent.log && grep -Fq "Krawczyk preconditioner nonsingular = True" lnr036-arb-independent.log && grep -Fq "trace < -2 = True" lnr036-arb-independent.log && grep -Fq "spectral |det| < |trace|-1 = True" lnr036-arb-independent.log && grep -Fq "spectral discriminant > 0 = True" lnr036-arb-independent.log && grep -Fq "spectral saddle condition = True"' || rc=$?; fi
+              mkdir -p "$report/lnr036"
+              cp lnr036-arb-independent.log lnr036-picard-steps.jsonl lnr036-width-serialization-audit.json "$report/lnr036/" 2>/dev/null || true
+              ;;
+            lnr036_mpfr_audit_v1)
+              step "Install CPython" uv python install 3.13.18 || rc=$?
+              if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
+              if ((rc==0)); then step "MPFR kernel" uv run --with gmpy2==2.3.2 python research/LNR_031_P5B_pilot/validation/test_lnr036_mpfr_kernel.py || rc=$?; fi
+              if ((rc==0)); then step "MPFR trig reduction" uv run --with gmpy2==2.3.2 python research/LNR_031_P5B_pilot/validation/test_lnr036_mpfr_trig_reduction.py || rc=$?; fi
+              if ((rc==0)); then step "Independent Taylor cross-check" uv run --with gmpy2==2.3.2 --with mpmath==1.3.0 python research/LNR_031_P5B_pilot/validation/test_lnr036_mpfr_taylor_crosscheck.py || rc=$?; fi
+              if ((rc==0)); then step "Arb Taylor tests" uv run python research/LNR_031_P5B_pilot/validation/test_lnr036_taylor_recurrences.py || rc=$?; fi
+              if ((rc==0)); then step "Regenerate Picard log" bash -c 'set -o pipefail; uv run python research/LNR_031_P5B_pilot/validation/lnr036_arb_spectral_check.py --audit-log lnr036-picard-steps.jsonl 2>&1 | tee lnr036-arb-independent.log' || rc=$?; fi
+              if ((rc==0)); then step "Picard audit gates" bash -c 'uv run python research/LNR_031_P5B_pilot/validation/test_audit_lnr036_picard_log.py && uv run python research/LNR_031_P5B_pilot/validation/audit_lnr036_picard_log.py lnr036-picard-steps.jsonl && uv run --with mpmath==1.3.0 python research/LNR_031_P5B_pilot/validation/cross_check_lnr036_picard_mpmath.py lnr036-picard-steps.jsonl && uv run python research/LNR_031_P5B_pilot/validation/audit_lnr036_picard_width_serialization.py lnr036-picard-steps.jsonl --output-json lnr036-width-serialization-audit.json' || rc=$?; fi
+              if ((rc==0)); then step "MPFR certificate" uv run --with gmpy2==2.3.2 python research/LNR_031_P5B_pilot/validation/lnr036_mpfr_certificate.py certificate || rc=$?; fi
+              if ((rc==0)); then step "Negative control" uv run --with gmpy2==2.3.2 python research/LNR_031_P5B_pilot/validation/lnr036_mpfr_certificate.py control || rc=$?; fi
+              if ((rc==0)); then step "1599 Picard links" uv run --with gmpy2==2.3.2 python research/LNR_031_P5B_pilot/validation/lnr036_mpfr_certificate.py chain lnr036-picard-steps.jsonl || rc=$?; fi
+              if ((rc==0)); then step "Periodic comparator" uv run --with gmpy2==2.3.2 python research/LNR_031_P5B_pilot/validation/test_lnr036_periodic_connection.py || rc=$?; fi
+              if ((rc==0)); then step "Initial box connection" uv run --with gmpy2==2.3.2 python research/LNR_031_P5B_pilot/validation/lnr036_mpfr_certificate.py connection lnr036-picard-steps.jsonl || rc=$?; fi
+              mkdir -p "$report/lnr036-mpfr"
+              cp lnr036-arb-independent.log lnr036-picard-steps.jsonl lnr036-width-serialization-audit.json "$report/lnr036-mpfr/" 2>/dev/null || true
+              ;;
+            lnr036_taylor_dense_v1)
+              step "Install CPython" uv python install 3.13.18 || rc=$?
+              if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
+              mkdir -p dense-results
+              for shard in 0 1 2 3 4 5 6 7; do
+                if ((rc!=0)); then break; fi
+                step "Dense Taylor shard $shard/8" uv run --with gmpy2==2.3.2 --with mpmath==1.3.0 python research/LNR_031_P5B_pilot/validation/test_lnr036_mpfr_taylor_dense.py --shards 8 --shard "$shard" --output-json "dense-results/shard-$shard.json" || rc=$?
+              done
+              if ((rc==0)); then step "Mutation negative control" uv run --with gmpy2==2.3.2 --with mpmath==1.3.0 python research/LNR_031_P5B_pilot/validation/test_lnr036_mpfr_taylor_mutation.py || rc=$?; fi
+              if ((rc==0)); then step "Aggregate dense shards" python3 research/LNR_031_P5B_pilot/validation/aggregate_lnr036_taylor_dense.py --results-dir dense-results --output-json dense-results/summary.json || rc=$?; fi
+              mkdir -p "$report/dense-results"
+              cp dense-results/*.json "$report/dense-results/" 2>/dev/null || true
+              ;;
+            julia_validation_v1)
+              step "Manifest exists" test -f validation/julia/Manifest.toml || rc=$?
+              if ((rc==0)); then step "Instantiate Julia project" julia --project=validation/julia -e 'using Pkg; Pkg.instantiate(); Pkg.status()' || rc=$?; fi
+              if ((rc==0)); then step "Lockfile unchanged" bash -c 'git diff --exit-code -- validation/julia/Project.toml validation/julia/Manifest.toml' || rc=$?; fi
+              if ((rc==0)); then step "Julia smoke tests" julia --project=validation/julia validation/julia/smoke_tests.jl || rc=$?; fi
+              mkdir -p "$report/julia"
+              julia --version > "$report/julia/julia-version.txt" 2>&1 || true
+              julia --project=validation/julia -e 'using InteractiveUtils, Pkg; versioninfo(); Pkg.status()' > "$report/julia/environment.txt" 2>&1 || true
+              cp validation/julia/Manifest.toml "$report/julia/" 2>/dev/null || true
+              ;;
+            *) echo "Unsupported task" >> "$log"; rc=64 ;;
+          esac
+          echo "Validation exit code: $rc" >> "$log"
+          cp "$log" "$report/validation.log"
+          if ((rc==0)); then echo "status=PASS" >> "$GITHUB_OUTPUT"; else echo "status=SCIENTIFIC_FAIL" >> "$GITHUB_OUTPUT"; fi
+          exit 0
+
+      - name: Build private result package
+        if: always()
+        shell: bash
+        env:
+          RESULT_STATUS: ${{ steps.validation.outputs.status || 'EXECUTION_ERROR' }}
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/private-validation"
+          mkdir -p "$report"
+          jq -n --arg id "$REQUEST_ID" --arg digest "$REQUEST_DIGEST" --arg source "$SOURCE_REPO" --arg sha "$SOURCE_SHA" --arg ref "$SOURCE_REF" --arg task "$TASK_TYPE" --arg status "$RESULT_STATUS" --arg executor "$GITHUB_REPOSITORY" --arg run "$GITHUB_RUN_ID" \
+            '{schema_version:1,request_id:$id,request_digest:$digest,source_repo:$source,source_commit_sha:$sha,source_ref:$ref,task_type:$task,result_status:$status,executor_repo:$executor,executor_run_id:$run}' > "$report/response.json"
+          (cd "$report" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+
+      - name: Publish result only to private fork
+        if: always()
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
+        run: |
+          set -euo pipefail
+          branch="scientific-results/$REQUEST_ID"
+          remote="https://x-access-token:$TOKEN@github.com/Enzo-2025/vacuum_leakage.git"
+          if git ls-remote --exit-code "$remote" "refs/heads/$branch" >/dev/null 2>&1; then exit 1; fi
+          publish="$RUNNER_TEMP/result-publish"
+          mkdir -p "$publish"
+          cp -a "$RUNNER_TEMP/private-validation/." "$publish/"
+          git -C "$publish" init -q
+          git -C "$publish" checkout -q -b "$branch"
+          git -C "$publish" config user.name "github-actions[bot]"
+          git -C "$publish" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$publish" add .
+          git -C "$publish" commit -qm "Publish private validation result $REQUEST_ID"
+          git -C "$publish" remote add origin "$remote"
+          git -C "$publish" push origin "HEAD:refs/heads/$branch"
+
+      - name: Notify private fork asynchronously
+        if: always()
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.FORK_CONTENTS_TOKEN }}
+          RESULT_STATUS: ${{ steps.validation.outputs.status || 'EXECUTION_ERROR' }}
+        run: |
+          set -euo pipefail
+          payload="$(jq -n --arg id "$REQUEST_ID" --arg digest "$REQUEST_DIGEST" --arg source "$SOURCE_REPO" --arg sha "$SOURCE_SHA" --arg task "$TASK_TYPE" --arg branch "scientific-results/$REQUEST_ID" --arg status "$RESULT_STATUS" --arg run "$GITHUB_RUN_ID" \
+            '{event_type:"scientific_result_ready",client_payload:{request_id:$id,request_digest:$digest,source_repo:$source,source_commit_sha:$sha,task_type:$task,result_branch:$branch,result_status:$status,executor_repo:"ramonleviere-sketch/vacuum-leakage-executor",executor_run_id:$run}}')"
+          curl --fail-with-body --silent --show-error --request POST \
+            --url "https://api.github.com/repos/Enzo-2025/vacuum_leakage/dispatches" \
+            --header "Accept: application/vnd.github+json" \
+            --header "Authorization: Bearer $TOKEN" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --header "Content-Type: application/json" --data "$payload"
+
+      - name: Fail if validation did not pass
+        if: always()
+        shell: bash
+        env:
+          RESULT_STATUS: ${{ steps.validation.outputs.status || 'EXECUTION_ERROR' }}
+        run: |
+          [[ "$RESULT_STATUS" == "PASS" ]] || { echo "::error::Validation result: $RESULT_STATUS; evidence retained privately."; exit 1; }
