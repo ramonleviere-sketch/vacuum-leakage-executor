@@ -36,7 +36,7 @@ jobs:
           [[ "$REQUEST_ID" =~ ^validation-[0-9]+$ ]]
           [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1)|k0_husimi_angular_probe_v1$ ]]
+          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1)$ ]]
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           [[ -n "$SOURCE_REF" && "$SOURCE_REF" != *".."* ]]
           [[ -n "$FORK_TOKEN" ]]
