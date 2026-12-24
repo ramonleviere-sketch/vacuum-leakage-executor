@@ -18,7 +18,7 @@ jobs:
       github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
       contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1"]'), github.event.client_payload.task_type)
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 360
     env:
       REQUEST_ID: ${{ github.event.client_payload.request_id }}
       SOURCE_REPO: ${{ github.event.client_payload.source_repo }}
@@ -93,6 +93,8 @@ jobs:
               if ((rc==0)); then step "Compile source" uv run python -m compileall -q research/source/LNR028/src research/source/LNR029/src research/source/LNR030 || rc=$?; fi
               if ((rc==0)); then step "Devcontainer checks" bash -c 'python -m json.tool .devcontainer/devcontainer.json >/dev/null && bash -n .devcontainer/setup-python.sh .devcontainer/setup-lean.sh' || rc=$?; fi
               if ((rc==0)); then step "Python tests" uv run python -m pytest -q validation/python/tests || rc=$?; fi
+              if ((rc==0)); then step "Historical LNR-028 regression when archive is present" bash -c 'if [[ -f research/source/LNR028/results/LNR028_global_P5B_census.json && -f research/source/LNR028/results/summary.json ]]; then uv run python research/source/LNR028/tests/test_lnr028.py; else echo "NOT RUN: LNR-028 historical archive not committed."; fi' || rc=$?; fi
+              if ((rc==0)); then step "Historical LNR-030 regression when archive is present" bash -c 'if [[ -f research/source/LNR030/results/LNR030_summary.json ]]; then uv run python research/source/LNR030/tests/test_LNR030.py; else echo "NOT RUN: LNR-030 historical archive not committed."; fi' || rc=$?; fi
               if ((rc==0)); then step "Taylor recurrence tests" uv run python research/LNR_031_P5B_pilot/validation/test_lnr036_taylor_recurrences.py || rc=$?; fi
               if ((rc==0)); then step "Arb spectral and Picard audit" bash -c 'set -o pipefail; uv run python research/LNR_031_P5B_pilot/validation/lnr036_arb_spectral_check.py --audit-log lnr036-picard-steps.jsonl 2>&1 | tee lnr036-arb-independent.log; uv run python research/LNR_031_P5B_pilot/validation/test_audit_lnr036_picard_log.py; uv run python research/LNR_031_P5B_pilot/validation/audit_lnr036_picard_log.py lnr036-picard-steps.jsonl; uv run --with mpmath==1.3.0 python research/LNR_031_P5B_pilot/validation/cross_check_lnr036_picard_mpmath.py lnr036-picard-steps.jsonl; uv run python research/LNR_031_P5B_pilot/validation/audit_lnr036_picard_width_serialization.py lnr036-picard-steps.jsonl --output-json lnr036-width-serialization-audit.json' || rc=$?; fi
               if ((rc==0)); then step "Arb certificate assertions" bash -c 'grep -Fq "python-flint 0.9.0 prec 640 order 30 steps 1600" lnr036-arb-independent.log && grep -Fq "strict inclusion = True" lnr036-arb-independent.log && grep -Fq "contraction = True" lnr036-arb-independent.log && grep -Fq "Jacobian nonsingular = True" lnr036-arb-independent.log && grep -Fq "Krawczyk preconditioner nonsingular = True" lnr036-arb-independent.log && grep -Fq "trace < -2 = True" lnr036-arb-independent.log && grep -Fq "spectral |det| < |trace|-1 = True" lnr036-arb-independent.log && grep -Fq "spectral discriminant > 0 = True" lnr036-arb-independent.log && grep -Fq "spectral saddle condition = True"' || rc=$?; fi
@@ -102,6 +104,7 @@ jobs:
             lnr036_mpfr_audit_v1)
               step "Install CPython" uv python install 3.13.18 || rc=$?
               if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
+              if ((rc==0)); then step "Verify gmpy2 2.3.2 and MPFR 4.2.2" uv run --with gmpy2==2.3.2 python -c 'import gmpy2; assert gmpy2.version()=="2.3.2"; assert "4.2.2" in gmpy2.mpfr_version(); print(gmpy2.version(),gmpy2.mpfr_version())' || rc=$?; fi
               if ((rc==0)); then step "MPFR kernel" uv run --with gmpy2==2.3.2 python research/LNR_031_P5B_pilot/validation/test_lnr036_mpfr_kernel.py || rc=$?; fi
               if ((rc==0)); then step "MPFR trig reduction" uv run --with gmpy2==2.3.2 python research/LNR_031_P5B_pilot/validation/test_lnr036_mpfr_trig_reduction.py || rc=$?; fi
               if ((rc==0)); then step "Independent Taylor cross-check" uv run --with gmpy2==2.3.2 --with mpmath==1.3.0 python research/LNR_031_P5B_pilot/validation/test_lnr036_mpfr_taylor_crosscheck.py || rc=$?; fi
