@@ -16,7 +16,7 @@ jobs:
   validate:
     if: >-
       github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
-      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1"]'), github.event.client_payload.task_type)
+      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1"]'), github.event.client_payload.task_type)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -36,7 +36,7 @@ jobs:
           [[ "$REQUEST_ID" =~ ^validation-[0-9]+$ ]]
           [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1)$ ]]
+          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1)|k0_husimi_angular_probe_v1$ ]]
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           [[ -n "$SOURCE_REF" && "$SOURCE_REF" != *".."* ]]
           [[ -n "$FORK_TOKEN" ]]
@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned uv and CPython
-        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1"]'), env.TASK_TYPE)
+        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_husimi_angular_probe_v1"]'), env.TASK_TYPE)
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: "0.13.14"
@@ -174,6 +174,36 @@ jobs:
               if ((rc==0)); then step "Aggregate dense shards" python3 research/LNR_031_P5B_pilot/validation/aggregate_lnr036_taylor_dense.py --results-dir dense-results --output-json dense-results/summary.json || rc=$?; fi
               mkdir -p "$report/dense-results"
               cp dense-results/*.json "$report/dense-results/" 2>/dev/null || true
+              ;;
+            k0_husimi_angular_probe_v1)
+              step "Install CPython" uv python install 3.13.18 || rc=$?
+              if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
+              if ((rc==0)); then
+                mkdir -p "$report/k0-husimi"
+                step "K0 Husimi open-map probe campaign" uv run python research/audits/scripts/k0_husimi_angular_probe.py --source research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp --output-dir "$report/k0-husimi" || rc=$?
+              fi
+              if ((rc==0)); then
+                step "Verify K0 Husimi report and batch hashes" python3 - "$report/k0-husimi" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+data = json.loads((root / "k0-husimi-angular-probe-results.json").read_text())
+assert len(data["probe_results"]) == 48, len(data["probe_results"])
+assert len(data["convergence_decisions"]) == 24, len(data["convergence_decisions"])
+assert data["global_status"] in {"PASS", "FAIL", "INCONCLUSIVE"}
+for batch in data["batch_file_checksums"]:
+    for name_key, hash_key in (("input_file", "input_sha256"), ("output_file", "output_sha256")):
+        path = root / batch[name_key]
+        assert path.is_file(), path
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert digest == batch[hash_key], (path.name, digest, batch[hash_key])
+print("Report schema and six input/output SHA-256 pairs PASS")
+print("Scientific classification:", data["global_status"])
+PY
+                || rc=$?
+              fi
+              mkdir -p "$report/k0-husimi/source"
+              cp research/audits/scripts/k0_husimi_angular_probe.py research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp research/audits/LNR-K0-HUSIMI-ANGULAR-CONVENTION-2026-12-24.md "$report/k0-husimi/source/" 2>/dev/null || true
               ;;
             julia_validation_v1)
               step "Manifest exists" test -f validation/julia/Manifest.toml || rc=$?
