@@ -128,7 +128,7 @@ jobs:
               if ((rc==0)); then step "Historical LNR-030 regression when archive is present" bash -c 'if [[ -f research/source/LNR030/results/LNR030_summary.json ]]; then uv run python research/source/LNR030/tests/test_LNR030.py; else echo "NOT RUN: LNR-030 historical archive not committed."; fi' || rc=$?; fi
               if ((rc==0)); then step "Taylor recurrence tests" uv run python research/LNR_031_P5B_pilot/validation/test_lnr036_taylor_recurrences.py || rc=$?; fi
               if ((rc==0)); then step "Arb spectral and Picard audit" bash -c 'set -o pipefail; uv run python research/LNR_031_P5B_pilot/validation/lnr036_arb_spectral_check.py --audit-log lnr036-picard-steps.jsonl 2>&1 | tee lnr036-arb-independent.log; uv run python research/LNR_031_P5B_pilot/validation/test_audit_lnr036_picard_log.py; uv run python research/LNR_031_P5B_pilot/validation/audit_lnr036_picard_log.py lnr036-picard-steps.jsonl; uv run --with mpmath==1.3.0 python research/LNR_031_P5B_pilot/validation/cross_check_lnr036_picard_mpmath.py lnr036-picard-steps.jsonl; uv run python research/LNR_031_P5B_pilot/validation/audit_lnr036_picard_width_serialization.py lnr036-picard-steps.jsonl --output-json lnr036-width-serialization-audit.json' || rc=$?; fi
-              if ((rc==0)); then step "Arb certificate assertions" bash -c 'grep -Fq "python-flint 0.9.0 prec 640 order 30 steps 1600" lnr036-arb-independent.log && grep -Fq "strict inclusion = True" lnr036-arb-independent.log && grep -Fq "contraction = True" lnr036-arb-independent.log && grep -Fq "Jacobian nonsingular = True" lnr036-arb-independent.log && grep -Fq "Krawczyk preconditioner nonsingular = True" lnr036-arb-independent.log && grep -Fq "trace < -2 = True" lnr036-arb-independent.log && grep -Fq "spectral |det| < |trace|-1 = True" lnr036-arb-independent.log && grep -Fq "spectral discriminant > 0 = True" lnr036-arb-independent.log && grep -Fq "spectral saddle condition = True"' || rc=$?; fi
+              if ((rc==0)); then step "Arb certificate assertions" python -c 'from pathlib import Path; import sys; s=Path("lnr036-arb-independent.log").read_text(); required=["python-flint 0.9.0 prec 640 order 30 steps 1600","strict inclusion = True","contraction = True","Jacobian nonsingular = True","Krawczyk preconditioner nonsingular = True","trace < -2 = True","spectral |det| < |trace|-1 = True","spectral discriminant > 0 = True","spectral saddle condition = True"]; missing=[x for x in required if x not in s]; print("missing assertions:",missing); sys.exit(bool(missing))' || rc=$?; fi
               mkdir -p "$report/lnr036"
               cp lnr036-arb-independent.log lnr036-picard-steps.jsonl lnr036-width-serialization-audit.json "$report/lnr036/" 2>/dev/null || true
               ;;
@@ -176,7 +176,6 @@ jobs:
             *) echo "Unsupported task" >> "$log"; rc=64 ;;
           esac
           echo "Validation exit code: $rc" >> "$log"
-          cp "$log" "$report/validation.log"
           if ((rc==0)); then echo "status=PASS" >> "$GITHUB_OUTPUT"; else echo "status=SCIENTIFIC_FAIL" >> "$GITHUB_OUTPUT"; fi
           exit 0
 
