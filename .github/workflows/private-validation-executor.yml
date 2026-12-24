@@ -16,7 +16,7 @@ jobs:
   validate:
     if: >-
       github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
-      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1","k0_companion_structured_sensitivity_audit_v1","k0_companion_full_adjoint_audit_v1"]'), github.event.client_payload.task_type)
+      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1","k0_companion_structured_sensitivity_audit_v1","k0_companion_full_adjoint_audit_v1","k0_period4_satellite_island_area_v1"]'), github.event.client_payload.task_type)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -36,7 +36,7 @@ jobs:
           [[ "$REQUEST_ID" =~ ^validation-[0-9]+$ ]]
           [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1|k0_husimi_radial_tail_audit_v1|k0_companion_ritz_vector_audit_v1|k0_companion_cap_stability_audit_v1|k0_companion_structured_sensitivity_audit_v1|k0_companion_full_adjoint_audit_v1)$ ]]
+          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1|k0_husimi_radial_tail_audit_v1|k0_companion_ritz_vector_audit_v1|k0_companion_cap_stability_audit_v1|k0_companion_structured_sensitivity_audit_v1|k0_companion_full_adjoint_audit_v1|k0_period4_satellite_island_area_v1)$ ]]
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           [[ -n "$SOURCE_REF" && "$SOURCE_REF" != *".."* ]]
           [[ -n "$FORK_TOKEN" ]]
@@ -59,7 +59,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned uv and CPython
-        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1","k0_companion_structured_sensitivity_audit_v1","k0_companion_full_adjoint_audit_v1"]'), env.TASK_TYPE)
+        if: contains(fromJSON('["python_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1","k0_companion_structured_sensitivity_audit_v1","k0_companion_full_adjoint_audit_v1","k0_period4_satellite_island_area_v1"]'), env.TASK_TYPE)
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: "0.13.14"
@@ -253,6 +253,19 @@ jobs:
               fi
               mkdir -p "$report/k0-companion-full-adjoint/source"
               cp research/audits/scripts/k0_companion_full_adjoint_audit.py research/benchmarks/LNR-K0-RESONANCE-001/arn.cpp research/benchmarks/LNR-K0-RESONANCE-001/SHA256SUMS.txt research/audits/LNR-K0-COMPANION-FULL-ADJOINT-2026-12-24.md "$report/k0-companion-full-adjoint/source/" 2>/dev/null || true
+              ;;
+            k0_period4_satellite_island_area_v1)
+              step "Install CPython" uv python install 3.13.18 || rc=$?
+              if ((rc==0)); then step "Verify lock and sync" bash -c 'uv lock --check && uv sync --locked' || rc=$?; fi
+              mkdir -p "$report/k0-period4-satellite-area"
+              if ((rc==0)); then
+                step "Measure period-four satellite island boundary" uv run python research/audits/scripts/k0_period4_satellite_island_area.py --output-dir "$report/k0-period4-satellite-area" --angles 96 --rmax 0.035 --nr 140 --scan-periods 400 --scan-steps 40 --confirm-steps 60 || rc=$?
+              fi
+              if ((rc==0)); then
+                step "Verify exploratory area report schema and long-horizon checks" python3 -c 'import json,math,sys; from pathlib import Path; p=Path(sys.argv[1])/"campaign.json"; d=json.loads(p.read_text()); assert d["campaign"]=="LNR-K0-PERIOD4-SATELLITE-ISLAND-AREA-EXPLORATORY-001"; assert d["settings"]["angles"]==96; assert len(d["center_strobe_points"])==4; assert len(d["confirmation"])==2 and all(x["regular_points"]==x["total"]==96 for x in d["confirmation"]); assert math.isfinite(d["one_satellite_area_alpha"]) and d["one_satellite_area_alpha"]>0; assert math.isfinite(d["four_satellite_total_area_alpha"]); assert "do not prove an invariant curve" in d["epistemic_scope"]; print("Exploratory area report schema and long-horizon regularity checks verified"); print("One-satellite area:",d["one_satellite_area_alpha"]); print("Four-satellite total:",d["four_satellite_total_area_alpha"])' "$report/k0-period4-satellite-area" || rc=$?
+              fi
+              mkdir -p "$report/k0-period4-satellite-area/source"
+              cp research/audits/scripts/k0_period4_satellite_island_area.py "$report/k0-period4-satellite-area/source/" 2>/dev/null || true
               ;;
             julia_validation_v1)
               step "Manifest exists" test -f validation/julia/Manifest.toml || rc=$?
