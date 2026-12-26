@@ -309,7 +309,13 @@ jobs:
             *) echo "Unsupported task" >> "$log"; rc=64 ;;
           esac
           echo "Validation exit code: $rc" >> "$log"
-          if ((rc==0)); then echo "status=PASS" >> "$GITHUB_OUTPUT"; else echo "status=SCIENTIFIC_FAIL" >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "${status_override:-}" ]]; then
+            echo "status=$status_override" >> "$GITHUB_OUTPUT"
+          elif ((rc==0)); then
+            echo "status=PASS" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=SCIENTIFIC_FAIL" >> "$GITHUB_OUTPUT"
+          fi
           exit 0
 
       - name: Build private result package
