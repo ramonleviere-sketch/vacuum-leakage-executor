@@ -276,7 +276,7 @@ jobs:
               status_override="EXECUTION_ERROR"
               step "Install MPFR/GMP and C++ build dependencies" bash -c 'sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential cmake git tar libmpfr-dev libgmp-dev libboost-dev' || rc=$?
               if ((rc==0)); then step "Unpack immutable v4 source package" tar -xzf "$package_archive" -C "$unpack_root" || rc=$?; fi
-              if ((rc==0)); then step "Verify immutable v4 package manifest" bash -c 'cd "$1" && sha256sum --check SHA256SUMS.txt' _ "$task_dir" || rc=$?
+              if ((rc==0)); then step "Verify immutable v4 package manifest" bash -c 'cd "$1" && sha256sum --check SHA256SUMS.txt' _ "$task_dir" || rc=$?; fi
               if ((rc==0)); then
                 step "Apply audited CAPD 6.1.0 CnOdeSolver controller correction" bash -c 'cd "$1" && git apply "$2" && mkdir -p provenance && cp "$2" provenance/v4_1_controller_fix.patch && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt && sha256sum --check SHA256SUMS.txt' _ "$task_dir" "$GITHUB_WORKSPACE/source/research/LNR018_RD_CAPD_INTERVAL_V4_1.patch" || rc=$?
               fi
