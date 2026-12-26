@@ -268,14 +268,17 @@ jobs:
               cp research/audits/scripts/k0_period4_satellite_island_area.py "$report/k0-period4-satellite-area/source/" 2>/dev/null || true
               ;;
             lnr018_rd_capd_krawczyk_v4)
-              task_dir="research/LNR018_RD_CAPD_INTERVAL_V4"
+              package_zip="research/LNR018_RD_CAPD_INTERVAL_V4.zip"
+              unpack_root="$RUNNER_TEMP/lnr018-rd-capd-v4"
+              task_dir="$unpack_root/LNR018_RD_interval_validation_v4"
               output_dir="$report/lnr018-rd-capd-v4"
-              mkdir -p "$output_dir"
+              mkdir -p "$output_dir" "$unpack_root"
               status_override="EXECUTION_ERROR"
-              step "Install MPFR/GMP and C++ build dependencies" bash -c 'sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential cmake git libmpfr-dev libgmp-dev libboost-dev' || rc=$?
+              step "Install MPFR/GMP and C++ build dependencies" bash -c 'sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential cmake git unzip libmpfr-dev libgmp-dev libboost-dev' || rc=$?
+              if ((rc==0)); then step "Unpack immutable v4 source package" unzip -q "$package_zip" -d "$unpack_root" || rc=$?; fi
               if ((rc==0)); then step "Verify immutable v4 package manifest" bash -c 'cd "$1" && sha256sum --check SHA256SUMS.txt' _ "$task_dir" || rc=$?; fi
-              mkdir -p "$output_dir/source"
               if ((rc==0)); then
+                mkdir -p "$output_dir/source"
                 cp -a "$task_dir/src" "$task_dir/docs" "$task_dir/provenance" "$task_dir/results" "$output_dir/source/"
                 cp "$task_dir/README.md" "$task_dir/build_and_run.sh" "$task_dir/SHA256SUMS.txt" "$output_dir/source/"
                 step "Build CAPD 6.1.0 at pinned commit and run MPFR interval Krawczyk test" bash "$task_dir/build_and_run.sh" || rc=$?
