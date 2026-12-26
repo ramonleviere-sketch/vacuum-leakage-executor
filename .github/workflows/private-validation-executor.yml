@@ -16,7 +16,7 @@ jobs:
   validate:
     if: >-
       github.event.client_payload.source_repo == 'Enzo-2025/vacuum_leakage' &&
-      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1","k0_companion_structured_sensitivity_audit_v1","k0_companion_full_adjoint_audit_v1","k0_period4_satellite_island_area_v1","lnr018_rd_capd_krawczyk_v4"]'), github.event.client_payload.task_type)
+      contains(fromJSON('["python_validation_v1","julia_validation_v1","lnr036_mpfr_audit_v1","lnr036_taylor_dense_v1","k0_period4_birkhoff_audit_v1","k0_period4_orbit_audit_v1","k0_period4_twist_audit_v1","k0_review_sweep_v1","lean_formalization_v1","k0_review_postprocess_v1","k0_husimi_angular_probe_v1","k0_husimi_radial_tail_audit_v1","k0_companion_ritz_vector_audit_v1","k0_companion_cap_stability_audit_v1","k0_companion_structured_sensitivity_audit_v1","k0_companion_full_adjoint_audit_v1","k0_period4_satellite_island_area_v1","lnr018_rd_capd_krawczyk_v4_1"]'), github.event.client_payload.task_type)
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -36,7 +36,7 @@ jobs:
           [[ "$REQUEST_ID" =~ ^validation-[0-9]+$ ]]
           [[ "$SOURCE_REPO" == "Enzo-2025/vacuum_leakage" ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1|k0_husimi_radial_tail_audit_v1|k0_companion_ritz_vector_audit_v1|k0_companion_cap_stability_audit_v1|k0_companion_structured_sensitivity_audit_v1|k0_companion_full_adjoint_audit_v1|k0_period4_satellite_island_area_v1|lnr018_rd_capd_krawczyk_v4)$ ]]
+          [[ "$TASK_TYPE" =~ ^(python_validation_v1|julia_validation_v1|lnr036_mpfr_audit_v1|lnr036_taylor_dense_v1|k0_period4_birkhoff_audit_v1|k0_period4_orbit_audit_v1|k0_period4_twist_audit_v1|k0_review_sweep_v1|lean_formalization_v1|k0_review_postprocess_v1|k0_husimi_angular_probe_v1|k0_husimi_radial_tail_audit_v1|k0_companion_ritz_vector_audit_v1|k0_companion_cap_stability_audit_v1|k0_companion_structured_sensitivity_audit_v1|k0_companion_full_adjoint_audit_v1|k0_period4_satellite_island_area_v1|lnr018_rd_capd_krawczyk_v4_1)$ ]]
           [[ "$REQUEST_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           [[ -n "$SOURCE_REF" && "$SOURCE_REF" != *".."* ]]
           [[ -n "$FORK_TOKEN" ]]
@@ -267,11 +267,11 @@ jobs:
               mkdir -p "$report/k0-period4-satellite-area/source"
               cp research/audits/scripts/k0_period4_satellite_island_area.py "$report/k0-period4-satellite-area/source/" 2>/dev/null || true
               ;;
-            lnr018_rd_capd_krawczyk_v4)
-              package_archive="research/LNR018_RD_CAPD_INTERVAL_V4.tar.gz"
-              unpack_root="$RUNNER_TEMP/lnr018-rd-capd-v4"
-              task_dir="$unpack_root/LNR018_RD_interval_validation_v4"
-              output_dir="$report/lnr018-rd-capd-v4"
+            lnr018_rd_capd_krawczyk_v4_1)
+              package_archive="research/LNR018_RD_CAPD_INTERVAL_V4_1.tar.gz"
+              unpack_root="$RUNNER_TEMP/lnr018-rd-capd-v4_1"
+              task_dir="$unpack_root/LNR018_RD_interval_validation_v4_1"
+              output_dir="$report/lnr018-rd-capd-v4_1"
               mkdir -p "$output_dir" "$unpack_root"
               status_override="EXECUTION_ERROR"
               step "Install MPFR/GMP and C++ build dependencies" bash -c 'sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential cmake git tar libmpfr-dev libgmp-dev libboost-dev' || rc=$?
